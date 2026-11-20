@@ -42,6 +42,7 @@ Turns any USB-only printers into a wireless printer and scanner. An ESP32-S3 boa
 | 🟢 Grozziie TP732H 80 mm thermal label printer | TP732H (USB 4c4a:c200) | no scanner |
 | 🟢 Brother HL-2140 | HL-2140 (monochrome laser) | no scanner |
 | 🟢 HP Deskjet 2540 | Deskjet 2540 to 2546R | no (scanner not supported) |
+| 🟢 Kyocera FS-1040 | FS-1040 (KPSL, 600 dpi, black and white) | no scanner |
 
 - 🟢 Validated on real printer
 - 🟡 Expected to work, not tested on real hardware yet.
@@ -147,3 +148,5 @@ Each printer model is a driver in `components/printers/`, listed in `printers.c`
 MIT, see [LICENSE](LICENSE).
 
 The printer and scanner protocols follow [Gutenprint](https://gimp-print.sourceforge.io/) and [SANE](http://www.sane-project.org/)'s pixma backend; the Brother laser stream follows [brlaser](https://github.com/pdewacht/brlaser) (only compared against in the tests, not included). The HP Deskjet stream follows HPLIP's hpcups (https://developers.hp.com/hp-linux-imaging-and-printing): its mode 10 compression and PCL3GUI framing are ported from HPLIP's BSD-3-clause sources (Copyright (c) 1996 - 2015, HP Co.; the notice and license are kept in `components/printers/hp_pcl3gui.c`), and its GPL ErnieFilter is not used. The JPEG encoder's DCT is a translation of libjpeg's `jfdctint.c`: this software is based in part on the work of the Independent JPEG Group. The web UI bundles [Svelte](https://svelte.dev/) (MIT) and [pdf.js](https://mozilla.github.io/pdf.js/) (Apache-2.0).
+
+The Kyocera driver (`components/printers/kyocera_kpsl.c`) is a port of [rastertokpsl-re](https://github.com/sv99/rastertokpsl-re), copyright 2015 svolkov, Apache-2.0 ([license](components/printers/LICENSE.rastertokpsl-re)). It compresses with [JBIG-KIT](https://www.cl.cam.ac.uk/~mgk25/jbigkit/) 2.1 (`components/printers/jbig/`: `jbig.c`, `jbig.h`, `jbig_ar.c` and `jbig_ar.h` from the official release's `libjbig/`, unmodified), copyright 1995-2014 Markus Kuhn, GPL-2.0-or-later ([license](components/printers/jbig/COPYING)): a firmware built with it is distributed under the GPL, and its source is this repository.

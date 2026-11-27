@@ -92,7 +92,7 @@ static int on_page_begin(void *user, const raster_page_t *pg)
         return f->failed = true;
     }
     int paper = printer_driver_paper_for(f->d, pg->height, pg->dpi);
-    if (!f->job && !(f->job = f->d->job_begin(f->d, &f->io, pg->dpi, paper))) {
+    if (!f->job && !(f->job = f->d->job_begin(f->d, &f->io, pg->dpi, paper, PRINTER_SIDES_ONE))) {
         fprintf(stderr, "ERROR: out of memory\n");
         return f->failed = true;
     }

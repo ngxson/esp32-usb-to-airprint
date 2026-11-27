@@ -107,7 +107,7 @@ static uint8_t *put_utf16(uint8_t *p, const char *s, int n)
     return p;
 }
 
-static void *job_begin(const printer_driver_t *d, const printer_io_t *io, int dpi, int paper)
+static void *job_begin(const printer_driver_t *d, const printer_io_t *io, int dpi, int paper, int sides)
 {
     kpsl_job_t *j = calloc(1, sizeof(*j));
     if (!j)

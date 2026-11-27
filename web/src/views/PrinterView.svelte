@@ -5,10 +5,14 @@
   import Lightbulb from '@lucide/svelte/icons/lightbulb';
   import CircleStop from '@lucide/svelte/icons/circle-stop';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
+  import FileCheck from '@lucide/svelte/icons/file-check';
   import { device, scannerPrinter, selectPrinter, visiblePrinters, type Job, type PrinterState, type Supply } from '../lib/device.svelte';
   import { DEFAULT_PATH, cancelJob, identifyPrinter, statusOk, statusText } from '../lib/ipp';
   import { addFile, formatSize, isSupported } from '../lib/files.svelte';
   import { openPrint, pickFiles, toast } from '../lib/ui.svelte';
+  import { renderJob, sendJob } from '../lib/print';
+  import { testPageSource } from '../lib/testpage';
+  import { marginsFromHmm, sheetFromHmm } from '../lib/layout';
 
   // one section per printer; an empty second slot is not shown
   const shown = $derived(visiblePrinters());
@@ -96,6 +100,36 @@
     }
   }
 
+  let testing = $state(false);
+
+  // a page drawn in the browser, printed like any document
+  async function testPage(p: PrinterState) {
+    testing = true;
+    try {
+      const paper = sheetFromHmm(p.papers[0]);
+      const dpi = p.resolutions[p.resolutions.length - 1];
+      const info = [
+        `Printer: ${p?.name || ''}`,
+        `Model: ${p?.model || ''}`,
+        `Printed from ${location.host} on ${new Date().toLocaleString()}`,
+        `${paper.name}, ${dpi} dpi, gray. The frame is 5 mm inside the sheet.`,
+      ];
+      const signal = new AbortController().signal;
+      const doc = await renderJob(
+        testPageSource(paper, info),
+        { paper, fit: 'actual', orientation: 'portrait', pages: [0], copies: 1, gray: true, dpi, margins: marginsFromHmm(p.margins) },
+        () => {},
+        signal,
+      );
+      await sendJob(doc, 'Test page', p.path, () => {}, signal);
+      toast('Test page printed', 'ok');
+    } catch (e) {
+      toast(`Test page failed: ${(e as Error).message}`, 'error');
+    } finally {
+      testing = false;
+    }
+  }
+
   async function identify(p: PrinterState | undefined) {
     try {
       await identifyPrinter(p?.path || DEFAULT_PATH);
@@ -159,6 +193,9 @@
             </button>
             <button class="btn" onclick={() => chooseFile(p)} disabled={!p.connected || !p.present}>
               <FolderOpen size={17} /> Print from Files
+            </button>
+            <button class="btn" onclick={() => testPage(p)} disabled={!p.connected || !p.present || testing}>
+              <FileCheck size={17} /> Print test page
             </button>
             {#if p === shown[0]}
               <button class="btn ghost" onclick={() => identify(p)} disabled={!device.online}><Lightbulb size={17} /> Identify</button>

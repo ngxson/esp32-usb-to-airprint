@@ -20,7 +20,12 @@ OUT=$(cd $OUT && pwd)
 echo "== host unit tests"
 make -C host -s
 host/bjl_host selftest
+host/airprint_jobs_test
+host/ufr2_failure_test
+host/ufr2_host selftest | tail -1
 host/scan_host selftest 2>/dev/null | tail -1
+tools/test_scan_drivers.sh
+python3 tools/test_docs.py
 host/oled_host selftest
 
 echo "== status screen (all screens in $OUT/oled.png)"
@@ -75,7 +80,7 @@ if [ -n "${GUTENPRINT:-}" ]; then
     echo "== comparison with Gutenprint's MG2500 driver"
     [ -f tools/gutenprint_ref/build/ref600.prn ] || tools/gutenprint_ref/build_ref.sh
     R=tools/gutenprint_ref/build
-    [ -f $R/ref300_2pages.prn ] && [ -f $R/iP2700/ref300_2pages.prn ] || tools/gutenprint_ref/build_ref.sh
+    [ -f $R/ref300_2pages.prn ] && [ -f $R/iP2700/ref300_2pages.prn ] && [ -f $R/G1000/ref300_2pages.prn ] || tools/gutenprint_ref/build_ref.sh
     python3 tools/compare_gutenprint.py $R/ref300.prn 300
     python3 tools/compare_gutenprint.py $R/ref600.prn 600
     python3 tools/compare_gutenprint.py $R/ref300_letter.prn 300 --paper letter

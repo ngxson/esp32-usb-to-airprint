@@ -27,12 +27,12 @@ static const char XML_END_JOB[] =
 // (0xff for these models, print-canon.c canon_init_setESC_P), ESC_l_len,
 // CANON_CAP_v, CANON_CAP_w and the control_cmdlist.
 static const bjl_model_t MODELS[BJL_MODEL_COUNT] = {
-    [BJL_MODEL_MG2400] = {"MG2400", 9, 0x00, 3, 1, 0, NULL},
-    [BJL_MODEL_MG2900] = {"MG2900", 9, 0xff, 2, 1, 0, NULL},
-    [BJL_MODEL_IP2800] = {"iP2800", 9, 0xff, 3, 1, 0, NULL},
-    [BJL_MODEL_E3100] = {"E3100", 9, 0xff, 2, 1, 1, NULL},
-    [BJL_MODEL_MP230] = {"MP230", 9, 0x00, 3, 0, 0, NULL},
-    [BJL_MODEL_IP2700] = {"iP2700", 6, 0x00, 3, 0, 0, "SetSilent=OFF"},
+    [BJL_MODEL_MG2400] = {"MG2400", 9, 0x00, 3, 1, 0, NULL, 0, 0},
+    [BJL_MODEL_MG2900] = {"MG2900", 9, 0xff, 2, 1, 0, NULL, 0, 0},
+    [BJL_MODEL_IP2800] = {"iP2800", 9, 0xff, 3, 1, 0, NULL, 0, 0},
+    [BJL_MODEL_E3100] = {"E3100", 9, 0xff, 2, 1, 1, NULL, 0, 0},
+    [BJL_MODEL_MP230] = {"MP230", 9, 0x00, 3, 0, 0, NULL, 0, 0},
+    [BJL_MODEL_IP2700] = {"iP2700", 6, 0x00, 3, 0, 0, "SetSilent=OFF", 0, 0},
     // PIXMA G1000: caps without CANON_CAP_T and CANON_CAP_w, modes with the
     // 7_K2C3M3Y2 / 7_K2C2M2Y2 inksets (same bits and levels per ink)
     [BJL_MODEL_G1000] = {"G1000", 9, 0xff, 3, 1, 0, NULL, 1, 1},

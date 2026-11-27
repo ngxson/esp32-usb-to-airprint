@@ -43,6 +43,7 @@ Turns any USB-only printers into a wireless printer and scanner. An ESP32-S3 boa
 | 🟢 Brother HL-2140 | HL-2140 (monochrome laser) | no scanner |
 | 🟢 HP Deskjet 2540 | Deskjet 2540 to 2546R | no (scanner not supported) |
 | 🟢 Kyocera FS-1040 | FS-1040 (KPSL, 600 dpi, black and white) | no scanner |
+| 🟢 MF220 (laser, black and white) | MF221d (other MF220 Series models expected) | yes (glass only) |
 
 - 🟢 Validated on real printer
 - 🟡 Expected to work, not tested on real hardware yet.

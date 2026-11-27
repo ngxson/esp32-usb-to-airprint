@@ -42,7 +42,7 @@ int main(int argc, char **argv)
             err = 1;
             break;
         }
-        if (!job && !(job = d->job_begin(d, &io, dpi, paper))) {
+        if (!job && !(job = d->job_begin(d, &io, dpi, paper, PRINTER_SIDES_ONE))) {
             err = 1;
             break;
         }

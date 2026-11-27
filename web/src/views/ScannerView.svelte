@@ -5,7 +5,7 @@
   import Download from '@lucide/svelte/icons/download';
   import Layers from '@lucide/svelte/icons/layers';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-  import { device, scanAvailable, scannerPrinter } from '../lib/device.svelte';
+  import { device, scanAvailable, scannerPrinter, visiblePrinters } from '../lib/device.svelte';
   import { download, files, formatSize, thumbUrl } from '../lib/files.svelte';
   import { addFilesToWork } from '../lib/process.svelte';
   import {
@@ -19,6 +19,7 @@
   } from '../lib/scan.svelte';
   import { go, openPrint, openViewer, toast } from '../lib/ui.svelte';
   import { defaultPaper } from '../lib/layout';
+  import { noScannerMessage } from '../lib/scanner';
 
   const saved = (() => {
     try {
@@ -116,7 +117,8 @@
       {/if}
     </div>
     {#if device.loaded && !scanAvailable()}
-      <p class="err small">No scanner: is the printer on and connected?</p>
+      {@const owner = scannerPrinter() ?? visiblePrinters().find((p) => p.connected)}
+      <p class="err small">{noScannerMessage(owner?.connected, owner?.model)}</p>
     {:else if printerBusy}
       <p class="muted small">The printer is printing; scan when it is done.</p>
     {/if}

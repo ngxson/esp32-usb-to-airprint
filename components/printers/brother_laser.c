@@ -110,7 +110,7 @@ static int sink(void *user, const uint8_t *data, size_t len)
     return j->io.write(j->io.ctx, data, len) < 0 ? -1 : 0;
 }
 
-static void *job_begin(const printer_driver_t *d, const printer_io_t *io, int dpi, int paper)
+static void *job_begin(const printer_driver_t *d, const printer_io_t *io, int dpi, int paper, int sides)
 {
     if (paper < 0 || paper >= d->npapers || (dpi != 300 && dpi != 600))
         return NULL;
@@ -284,7 +284,7 @@ static void job_stats(void *job, char *buf, size_t n)
 // A4, as the Canon test page.
 static int test_page(const printer_driver_t *d, const printer_io_t *io, int dpi, const char *label)
 {
-    void *job = job_begin(d, io, dpi, 0);
+    void *job = job_begin(d, io, dpi, 0, PRINTER_SIDES_ONE);
     if (!job)
         return -1;
     brother_job_t *j = job;

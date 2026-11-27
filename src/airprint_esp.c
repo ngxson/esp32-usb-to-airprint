@@ -328,6 +328,11 @@ static bool scan_available(void *ctx)
     return slot >= 0 && print_job_driver(slot)->scanner;
 }
 
+static int scan_protocol(void *ctx)
+{
+    return print_job_driver(usb_scanner_slot())->scanner;
+}
+
 static int scan_open(void *ctx)
 {
     esp_err_t err = usb_scanner_begin();
@@ -434,7 +439,7 @@ static esp_err_t announce_printer(slot_t *s, const char *hostname)
         {"URF", urf},
         {"UUID", s->cfg.uuid},
         {"Color", drv->color ? "T" : "F"},
-        {"Duplex", "F"},
+        {"Duplex", drv->duplex ? "T" : "F"},
         {"Copies", "F"},
         {"kind", "document"},
         {"PaperMax", "<legal-A4"},     // up to A4
@@ -775,6 +780,7 @@ esp_err_t airprint_esp_start(const char *hostname, void (*on_job_state)(bool pri
         .open = scan_open,
         .close = scan_close,
         .io = {.write = scan_write, .read = scan_read, .sleep_ms = scan_sleep},
+        .protocol = scan_protocol,
         .state = job_state,
         .uuid = s_slots[0].cfg.uuid,
     };
@@ -791,6 +797,7 @@ esp_err_t airprint_esp_start(const char *hostname, void (*on_job_state)(bool pri
         cfg->http_handler = dev_http;
         if (fake_scanner_init(&s_fake_scanner, DEV_SCANNER_RATE) == 0) {
             s_scan_cfg.available = dev_scan_available;
+        s_scan_cfg.protocol = NULL;     // the emulated scanner is a PIXMA
             s_scan_cfg.open = dev_scan_open;
             s_scan_cfg.close = dev_scan_close;
             s_scan_cfg.io = fake_scanner_io(&s_fake_scanner);

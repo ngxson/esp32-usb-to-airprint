@@ -95,7 +95,7 @@ static int send(tp_job_t *j, const void *data, size_t n)
     return j->err;
 }
 
-static void *job_begin(const printer_driver_t *d, const printer_io_t *io, int dpi, int paper)
+static void *job_begin(const printer_driver_t *d, const printer_io_t *io, int dpi, int paper, int sides)
 {
     tp_job_t *j = calloc(1, sizeof(*j));
     if (j)

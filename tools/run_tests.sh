@@ -36,7 +36,7 @@ done
 
 echo "== web UI unit tests (web/tests)"
 if [ -d web/node_modules ]; then
-    (cd web && node --test tests/*.test.ts 2>&1 | grep -E "^ℹ (pass|fail)|^✖" | tr '\n' ' '; echo)
+    (cd web && node --test --test-reporter=spec tests/*.test.ts 2>&1 | grep -E "^ℹ (pass|fail)|^✖" | tr '\n' ' '; echo)
     # the browser's URF, decoded by the independent Python decoder
     python3 - <<'PY'
 import sys, numpy as np

@@ -70,6 +70,15 @@ Optionally: a SSD1315 OLED screen and a 3D-printed case, see later in this tutor
 
 **Step 3: Flash.** Connect the board's **COM** port to your computer and run `pio run -t upload`. PlatformIO finds the board's serial port; if several are connected, add `--upload-port /dev/cu.usbmodem…`.
 
+For an ESP32-S3 with **8 MB flash and 2 MB embedded PSRAM** (S3R2), use the separate environment instead:
+
+```sh
+pio run -e esp32s3r2 -t upload --upload-port /dev/cu.usbmodem56CC0497941
+pio device monitor --port /dev/cu.usbmodem56CC0497941 --baud 115200
+```
+
+Replace the serial port if yours differs. This environment uses two 3 MB OTA slots and quad PSRAM. Its serial uploader paces writes for bridges that lose esptool's larger packets. The smaller PSRAM buffer may not keep a large scan; the web UI streams 600 dpi scans instead. For later WiFi updates, build the same environment with `pio run -e esp32s3r2 -t ota`.
+
 ## Using it
 
 Plug the printer to the port labelled "USB"

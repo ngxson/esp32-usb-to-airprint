@@ -5,6 +5,7 @@ managed_components/
 dependencies.lock
 # generated from sdkconfig.defaults + Kconfig on every build
 sdkconfig.esp32s3
+sdkconfig.esp32s3r2
 sdkconfig.qemu
 sdkconfig.old
 

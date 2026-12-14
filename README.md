@@ -43,7 +43,7 @@ Turns any USB-only printers into a wireless printer and scanner. An ESP32-S3 boa
 - 🟢 Validated on real printer
 - 🟡 Expected to work, not tested on real hardware yet.
 
-The firmware recognises the printer when it is plugged in. Other printers? Please open an issue or a PR.
+The firmware recognises the printer when it is plugged in. Two printers can be attached at once through a powered USB hub (the `supermini` build has hub support on; for the `esp32s3` build set `CONFIG_USB_HOST_HUBS_SUPPORTED=y` in `sdkconfig.defaults` and delete `sdkconfig.esp32s3`, which PlatformIO regenerates from the defaults, or turn it on with `pio run -e esp32s3 -t menuconfig`): each gets its own AirPrint queue (the second is announced as "<model> @ <printer name>"), and the web page lets you pick one when printing. Not every pair fits: the ESP32-S3 has 8 USB host channels, and the hub plus a Canon with its scanner (an MG2500) take all of them, so such a printer cannot share the hub with a second one (the channel budget is in AGENTS.md). A printer the firmware does not know is shown as "not supported" and is not printed to. Other printers? Please open an issue or a PR.
 
 The drivers also work from a Linux CUPS server, without the board: see [tools/cups/README.md](tools/cups/README.md).
 
@@ -107,6 +107,25 @@ For buttons, wire each one between a pin and GND:
 | 2 | GPIO5 | Not assigned: add your own in `on_user_button()` (`src/main.c`) |
 
 While the screen is off, a press only wakes it up.
+
+## ESP32-S3 Super Mini
+
+The small Super Mini boards (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM) work too, with their own build: use `-e supermini` in every command (`pio run -e supermini -t upload`, `pio run -e supermini -t ota`). It has a 4 MB partition table, quad PSRAM and the OLED on pins the board breaks out:
+
+| OLED | Super Mini |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| SDA | GPIO8 |
+| SCL | GPIO9 |
+
+The buttons stay on GPIO4 and GPIO5, and the RGB LED on GPIO48.
+
+The Super Mini has a single USB-C port, and the printer needs it:
+- Flash it first over that port (hold BOOT while plugging it in if the upload does not find it), with `MODE=debug` so later updates go over WiFi.
+- Then plug the printer in through a USB-C OTG adapter (USB-C plug to USB-A socket) and power the board from its **5V** pin. The serial log is on the TX/RX pins (GPIO43/44, 115200 baud); in debug mode `pio run -e supermini -t logs` shows it over WiFi.
+- The printer needs 5 V on the port's VBUS to notice it is plugged in. On many Super Minis a diode sits between VBUS and the 5V pin, so 5 V fed into the 5V pin does not reach the port. Measure VBUS at the adapter's USB-A socket; if it is not about 5 V, bridge the diode or feed 5 V to the socket directly.
+- With 2 MB of PSRAM, the scan buffer is about 1.4 MB: kept scans up to 150 dpi (A4 is about 400 KB) are fine, 300 dpi kept scans of busy pages can fail, and 600 dpi is streamed as on the bigger board.
 
 ## Development
 

@@ -18,7 +18,7 @@
 #include "esp_log.h"
 #define LOGI(...) ESP_LOGI("events", __VA_ARGS__)
 #define LOGW(...) ESP_LOGW("events", __VA_ARGS__)
-#define HUB_STACK (4 * 1024)
+#define HUB_STACK (6 * 1024)     // printer status (USB info, snprintf) for two printers
 #else
 #define LOGI(fmt, ...) fprintf(stderr, "I events: " fmt "\n", ##__VA_ARGS__)
 #define LOGW(fmt, ...) fprintf(stderr, "W events: " fmt "\n", ##__VA_ARGS__)
@@ -26,7 +26,7 @@
 #endif
 
 #define MAX_SOURCES 4
-#define SNAPSHOT_SIZE 3072
+#define SNAPSHOT_SIZE 8192      // two printers + the scanner
 #define TICK_MS 1000
 #define WAKE_MS 250             // how often a poke is noticed
 #define KEEPALIVE_S 15

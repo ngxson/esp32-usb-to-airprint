@@ -2,7 +2,9 @@
 // the server (host/airprint_host, emulated scanner, jobs to host/out/job-N.prn):
 // upload a PDF and print it, scan, a button scan that two browsers receive,
 // Process (rotate, ID card, PDF export) and the phone layout. Screenshots go
-// to host/out/ui-*.png.
+// to host/out/ui-*.png. With a second printer (the host server started with
+// PRINTER_DRIVER=canon-mg2500,canon-ip2800, slot 1 at /ipp/print2), it is
+// shown on the Printer page and a page is printed on it too.
 //
 //   BASE=http://localhost:8641 SERVER_PID=<pid> node tests/e2e.mjs
 import { chromium } from 'playwright-core';
@@ -68,6 +70,40 @@ try {
   await page.locator('footer').getByRole('button', { name: /^Print/ }).click();
   await page.getByText(/Printed 1 page of color.jpg/).waitFor({ timeout: 180000 });
   step('print: photo at 600 dpi');
+
+  // the live state: printers[] (slot 0 at /ipp/print), the scan
+  const state = await (await fetch(BASE + '/api/state')).json();
+  assert.ok(Array.isArray(state.printers) && state.printers.length >= 1, 'state.printers');
+  assert.equal(state.printer, undefined, 'no top-level printer any more');
+  assert.equal(state.printers[0].path, '/ipp/print');
+  const second = state.printers.find((p) => p.id === 1 && p.present && p.supported);
+  if (second) {
+    assert.equal(second.path, '/ipp/print2');
+    await page.click('a[href="#/printer"]');
+    await page.getByRole('heading', { name: second.name, exact: true }).waitFor();
+    await shot(page, 'printers');
+    await page.click('a[href="#/files"]');
+    const n = jobs().length;
+    await page.locator('.tile', { hasText: 'document-a4.pdf' }).getByRole('button', { name: 'Print' }).click();
+    await page.locator('canvas.sheet').waitFor();
+    await page.locator('.modal').getByRole('button', { name: second.name, exact: true }).click();
+    await page.getByPlaceholder(/All \d+ pages/).fill('1');
+    if (!second.color) {
+      // black only: no colour choice, the page goes as sgray
+      assert.equal(await page.locator('.modal').getByRole('button', { name: 'Color', exact: true }).count(), 0);
+    }
+    await shot(page, 'print-dialog-2');
+    await page.locator('footer').getByRole('button', { name: /^Print/ }).click();
+    await page.getByText(/Printed 1 page of document-a4.pdf/).waitFor({ timeout: 120000 });
+    assert.equal(jobs().length, n + 1, 'one job written for the second printer');
+    const after = await (await fetch(BASE + '/api/state')).json();
+    assert.ok(after.printers[1].jobs.some((j) => j.state === 'completed'), 'the job is on the second printer');
+    // back to the first printer for the rest
+    await page.locator('.tile', { hasText: 'color.jpg' }).getByRole('button', { name: 'Print' }).click();
+    await page.locator('.modal').getByRole('button', { name: state.printers[0].name, exact: true }).click();
+    await page.keyboard.press('Escape');
+    step('second printer: shown, picked in the print dialog, job sent to /ipp/print2');
+  }
 
   // scan from the page (kept, 150 dpi)
   await page.click('a[href="#/scanner"]');

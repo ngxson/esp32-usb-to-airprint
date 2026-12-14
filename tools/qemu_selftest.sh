@@ -92,7 +92,7 @@ if grep -q "QEMU_SELFTEST ipp ready" "$OUT/serial.log"; then
     fi
     # (curl ends the endless event stream with a timeout error: keep its output only)
     events=$(curl -s -N -m 4 $W/events 2>/dev/null || true)
-    if curl -s -m 10 $W/api/state | python3 -c "import json,sys; s=json.load(sys.stdin); assert s['printer']['connected'] and 'scanner' in s['scan']" &&
+    if curl -s -m 10 $W/api/state | python3 -c "import json,sys; s=json.load(sys.stdin); assert s['printers'][0]['connected'] and 'scanner' in s['scan']" &&
        grep -q '^event: state' <<<"$events"; then
         echo "MATCH live state: /api/state and the /events stream"
     else

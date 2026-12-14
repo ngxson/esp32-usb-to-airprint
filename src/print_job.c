@@ -32,32 +32,66 @@ static const printer_driver_t *configured_driver(void)
     return d;
 }
 
-// the driver of the last printer plugged in, NULL if it had none
-static const printer_driver_t *volatile s_attached;
-
-const printer_driver_t *print_job_driver(void)
+const printer_driver_t *print_job_default_driver(void)
 {
-    const printer_driver_t *d = s_attached;
+    return configured_driver();
+}
+
+static bool slot_ok(int slot)
+{
+    return slot >= 0 && slot < USB_PRINTER_SLOTS;
+}
+
+// per slot: the driver of the last printer plugged in there, NULL if it had none
+static const printer_driver_t *volatile s_attached[USB_PRINTER_SLOTS];
+// that printer's name when no driver matched it, else ""
+static char s_unknown[USB_PRINTER_SLOTS][100];
+
+const printer_driver_t *print_job_driver(int slot)
+{
+    const printer_driver_t *d = slot_ok(slot) ? s_attached[slot] : NULL;
     return d ? d : configured_driver();
 }
 
-bool print_job_set_printer(const usb_printer_info_t *info)
+bool print_job_accept(const usb_printer_info_t *info)
 {
-    const printer_driver_t *before = print_job_driver();
-    const printer_driver_t *d = printer_driver_match(info->vid, info->pid, info->device_id);
-    s_attached = d;
-    if (d)
-        ESP_LOGI(TAG, "printer %04x:%04x: driver %s (%s)", info->vid, info->pid, d->id, d->make_model);
-    else
-        ESP_LOGW(TAG, "printer %04x:%04x \"%s\" is not a model the firmware knows: using the \"%s\" driver anyway",
-                 info->vid, info->pid, info->product, print_job_driver()->id);
-    return print_job_driver() != before;
+    return printer_driver_match(info->vid, info->pid, info->device_id) != NULL;
 }
 
-int print_job_default_dpi(void)
+bool print_job_set_printer(int slot, const usb_printer_info_t *info)
 {
-    return printer_driver_has_dpi(print_job_driver(), TEST_PAGE_DPI) ? TEST_PAGE_DPI
-                                                                     : print_job_driver()->resolutions[0];
+    if (!slot_ok(slot))
+        return false;
+    const printer_driver_t *before = print_job_driver(slot);
+    const printer_driver_t *d = printer_driver_match(info->vid, info->pid, info->device_id);
+    // the status screen reads s_unknown while s_attached is NULL: fill it first
+    if (d) {
+        s_attached[slot] = d;
+        s_unknown[slot][0] = 0;
+    } else {
+        snprintf(s_unknown[slot], sizeof(s_unknown[slot]), "%s%s%s", info->manufacturer,
+                 info->manufacturer[0] ? " " : "", info->product[0] ? info->product : "USB printer");
+        s_attached[slot] = NULL;
+    }
+    if (d)
+        ESP_LOGI(TAG, "[%d] printer %04x:%04x: driver %s (%s)", slot, info->vid, info->pid, d->id, d->make_model);
+    else
+        ESP_LOGW(TAG, "[%d] printer %04x:%04x \"%s\" is not a model the firmware knows: not printed to", slot,
+                 info->vid, info->pid, info->product);
+    return print_job_driver(slot) != before;
+}
+
+const char *print_job_unknown_printer(int slot)
+{
+    if (!slot_ok(slot) || s_attached[slot] || !usb_printer_connected(slot))
+        return "";
+    return s_unknown[slot];
+}
+
+int print_job_default_dpi(int slot)
+{
+    const printer_driver_t *d = print_job_driver(slot);
+    return printer_driver_has_dpi(d, TEST_PAGE_DPI) ? TEST_PAGE_DPI : d->resolutions[0];
 }
 
 // Canon's driver waits for each IVEC response; Gutenprint does not wait at
@@ -66,28 +100,29 @@ int print_job_default_dpi(void)
 // printer that answered the start of the job: one that did not (a model whose
 // back channel we do not know) is not waited for for minutes. what NULL:
 // only flush.
-int print_job_sync(const char *what)
+int print_job_sync(int slot, const char *what)
 {
-    static bool s_start_answered;
-    if (usb_printer_flush() != ESP_OK)
+    static bool s_start_answered[USB_PRINTER_SLOTS];
+    if (!slot_ok(slot) || usb_printer_flush(slot) != ESP_OK)
         return -1;
     if (!what)
         return 0;
     bool end = strcmp(what, "EndJob") == 0;
-    uint32_t timeout = !end ? 5000 : s_start_answered ? 180000 : 5000;
-    esp_err_t err = usb_printer_wait_response(what, timeout);
+    uint32_t timeout = !end ? 5000 : s_start_answered[slot] ? 180000 : 5000;
+    esp_err_t err = usb_printer_wait_response(slot, what, timeout);
     if (strcmp(what, "StartJob") == 0)
-        s_start_answered = err == ESP_OK;
+        s_start_answered[slot] = err == ESP_OK;
     if (err == ESP_OK)
-        ESP_LOGI(TAG, "%s acknowledged", what);
+        ESP_LOGI(TAG, "[%d] %s acknowledged", slot, what);
     else if (err == ESP_ERR_TIMEOUT)
-        ESP_LOGW(TAG, "no %s reply within %lu ms, continuing", what, (unsigned long)timeout);
+        ESP_LOGW(TAG, "[%d] no %s reply within %lu ms, continuing", slot, what, (unsigned long)timeout);
     else if (err != ESP_ERR_NOT_SUPPORTED)
         return -1;
     return 0;
 }
 
 typedef struct {
+    int slot;
     bool dry_run;
     uint32_t crc, bytes;
 } test_out_t;
@@ -100,12 +135,12 @@ static int test_write(void *ctx, const uint8_t *data, size_t len)
         o->crc = bjl_crc32(o->crc, data, len);
         return 0;
     }
-    return usb_printer_write(data, len) == ESP_OK ? 0 : -1;
+    return usb_printer_write(o->slot, data, len) == ESP_OK ? 0 : -1;
 }
 
 static int test_sync(void *ctx, const char *what)
 {
-    return print_job_sync(what);
+    return print_job_sync(((test_out_t *)ctx)->slot, what);
 }
 
 static void test_progress(void *ctx, int line, int lines)
@@ -116,10 +151,10 @@ static void test_progress(void *ctx, int line, int lines)
 }
 
 // "MDL:MG2500 series;" from the IEEE 1284 ID, else the USB product string
-static void printer_label(char *out, size_t n)
+static void printer_label(int slot, char *out, size_t n)
 {
     usb_printer_info_t info;
-    if (!usb_printer_get_info(&info)) {
+    if (!usb_printer_get_info(slot, &info)) {
         snprintf(out, n, "PRINTER: ?");
         return;
     }
@@ -139,15 +174,15 @@ static void printer_label(char *out, size_t n)
     snprintf(out, n, "PRINTER: %s %04X:%04X", model, info.vid, info.pid);
 }
 
-esp_err_t print_job_test_page(bool dry_run, int dpi, print_stats_t *stats)
+esp_err_t print_job_test_page(int slot, bool dry_run, int dpi, print_stats_t *stats)
 {
-    const printer_driver_t *d = print_job_driver();
+    const printer_driver_t *d = print_job_driver(slot);
     int64_t t0 = esp_timer_get_time();
     memset(stats, 0, sizeof(*stats));
     if (!d->test_page)
         return ESP_ERR_NOT_SUPPORTED;
     esp_err_t err;
-    if (!dry_run && (err = usb_printer_job_begin()) != ESP_OK) {
+    if (!dry_run && (err = usb_printer_job_begin(slot)) != ESP_OK) {
         ESP_LOGE(TAG, "printer not ready: %s", esp_err_to_name(err));
         return err;
     }
@@ -155,18 +190,19 @@ esp_err_t print_job_test_page(bool dry_run, int dpi, print_stats_t *stats)
     if (dry_run)
         snprintf(label, sizeof(label), "DRY RUN");      // = TESTPAGE_DRYRUN_INFO, as the host harness
     else
-        printer_label(label, sizeof(label));
-    ESP_LOGI(TAG, "%s: %s test page at %d dpi, free heap %lu", dry_run ? "dry run" : "printing", d->id, dpi,
+        printer_label(slot, label, sizeof(label));
+    ESP_LOGI(TAG, "[%d] %s: %s test page at %d dpi, free heap %lu", slot, dry_run ? "dry run" : "printing", d->id, dpi,
              (unsigned long)esp_get_free_heap_size());
-    test_out_t out = {.dry_run = dry_run};
+    test_out_t out = {.slot = slot, .dry_run = dry_run};
     printer_io_t io = {.write = test_write, .sync = dry_run ? NULL : test_sync, .progress = test_progress, .ctx = &out};
     err = d->test_page(d, &io, dpi, label) == 0 ? ESP_OK : ESP_FAIL;
     if (!dry_run) {
-        if (err != ESP_OK && usb_printer_connected())
-            ESP_LOGW(TAG, "job aborted, resetting printer");
-        usb_printer_job_end();
-        if (err != ESP_OK && usb_printer_connected())
-            usb_printer_soft_reset();
+        // resets the printer after a failure, before releasing it
+        esp_err_t end = usb_printer_job_end(slot, err != ESP_OK);
+        if (end != ESP_OK && err == ESP_OK) {
+            ESP_LOGW(TAG, "the end of the test page did not reach the printer: %s", esp_err_to_name(end));
+            err = end;
+        }
     }
     stats->bytes = out.bytes;
     stats->crc32 = out.crc;

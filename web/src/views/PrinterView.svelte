@@ -5,24 +5,28 @@
   import Lightbulb from '@lucide/svelte/icons/lightbulb';
   import CircleStop from '@lucide/svelte/icons/circle-stop';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
-  import { device, type Job, type Supply } from '../lib/device.svelte';
-  import { cancelJob, identifyPrinter, statusOk, statusText } from '../lib/ipp';
+  import { device, scannerPrinter, selectPrinter, visiblePrinters, type Job, type PrinterState, type Supply } from '../lib/device.svelte';
+  import { DEFAULT_PATH, cancelJob, identifyPrinter, statusOk, statusText } from '../lib/ipp';
   import { addFile, formatSize, isSupported } from '../lib/files.svelte';
   import { openPrint, pickFiles, toast } from '../lib/ui.svelte';
 
-  const p = $derived(device.printer);
-  const active = $derived(p?.jobs.find((j) => j.id === p.active && (j.state === 'processing' || j.state === 'pending')));
+  // one section per printer; an empty second slot is not shown
+  const shown = $derived(visiblePrinters());
+  const many = $derived(shown.length > 1);
   let input: HTMLInputElement;
 
-  const status = $derived.by(() => {
-    if (!device.loaded) return { text: 'Connecting…', tone: '' };
-    if (!p) return { text: 'Unavailable', tone: 'err' };
+  function activeJob(p: PrinterState): Job | undefined {
+    return p.jobs.find((j) => j.id === p.active && (j.state === 'processing' || j.state === 'pending'));
+  }
+
+  function status(p: PrinterState): { text: string; tone: string } {
+    if (!p.supported) return { text: 'Not supported', tone: 'warn' };
     if (!p.connected) return { text: 'Not connected', tone: 'warn' };
     if (p.reasons.some((r) => r.endsWith('-error'))) return { text: p.message, tone: 'err' };
     if (p.state === 'processing') return { text: 'Printing', tone: 'busy' };
-    if (device.scan?.state === 'scanning') return { text: 'Scanning', tone: 'busy' };
+    if (p.path === scannerPrinter()?.path && device.scan?.state === 'scanning') return { text: 'Scanning', tone: 'busy' };
     return { text: 'Ready', tone: 'ok' };
-  });
+  }
 
   const REASONS: Record<string, string> = {
     'marker-supply-low-warning': 'Ink is running low',
@@ -61,9 +65,19 @@
     return `${Math.round(s / 86400)} d ago`;
   }
 
-  async function chooseFile() {
+  async function chooseFile(p: PrinterState) {
     const [f] = await pickFiles('Choose a file to print', false);
-    if (f) openPrint(f);
+    if (f) {
+      selectPrinter(p.path);
+      openPrint(f);
+    }
+  }
+
+  // the upload input is shared: remember which printer asked
+  let target = '';
+  function chooseUpload(p: PrinterState) {
+    target = p.path;
+    input.click();
   }
 
   async function upload(e: Event) {
@@ -72,26 +86,28 @@
     (e.target as HTMLInputElement).value = '';
     if (!file) return;
     if (!isSupported(file.type, file.name)) return toast('Choose a PDF or an image', 'error');
+    const dest = target; // another printer's upload may start while this one is stored
     try {
       const f = await addFile({ name: file.name, blob: file, source: 'upload' });
+      selectPrinter(dest);
       openPrint(f);
     } catch (err) {
       toast(`Cannot open ${file.name}: ${(err as Error).message}`, 'error');
     }
   }
 
-  async function identify() {
+  async function identify(p: PrinterState | undefined) {
     try {
-      await identifyPrinter();
+      await identifyPrinter(p?.path || DEFAULT_PATH);
       toast('The light on the printer box flashes blue', 'ok');
     } catch (e) {
       toast(`Failed: ${(e as Error).message}`, 'error');
     }
   }
 
-  async function cancel(id: number) {
+  async function cancel(p: PrinterState, id: number) {
     try {
-      const r = await cancelJob(id);
+      const r = await cancelJob(id, p.path);
       if (!statusOk(r.status)) throw new Error(statusText(r));
       toast('Canceling: the sheet is finished and ejected');
     } catch (e) {
@@ -101,92 +117,131 @@
 </script>
 
 <div class="grid">
-  <section class="card hero">
-    <div class="art"><Printer size={40} strokeWidth={1.5} /></div>
-    <div class="grow">
-      <div class="row wrap">
-        <h1 class="ellipsis">{p?.name || 'Printer'}</h1>
-        <span class="pill {status.tone}"><span class="dot"></span>{status.text}</span>
-      </div>
-      <p class="muted">{p?.model || ''}{p?.connected && p.message && p.message !== status.text ? ` · ${p.message}` : ''}</p>
-      <div class="actions row wrap">
-        <button class="btn primary" onclick={() => input.click()} disabled={!p?.connected}>
-          <Upload size={17} /> Upload &amp; print
-        </button>
-        <button class="btn" onclick={chooseFile} disabled={!p?.connected}><FolderOpen size={17} /> Print from Files</button>
-        <button class="btn ghost" onclick={identify} disabled={!device.online}><Lightbulb size={17} /> Identify</button>
-      </div>
-      <input bind:this={input} type="file" accept="application/pdf,image/*" hidden onchange={upload} />
-    </div>
-  </section>
-
-  {#if p && p.reasons.length}
-    <section class="card card-pad alerts">
-      {#each p.reasons as r}
-        <div class="row">
-          <CircleAlert size={18} class={r.endsWith('-error') ? 'err' : 'warn'} />
-          <span>{reasonText(r)}</span>
+  {#if !shown.length}
+    <section class="card hero">
+      <div class="art"><Printer size={40} strokeWidth={1.5} /></div>
+      <div class="grow">
+        <div class="row wrap">
+          <h1 class="ellipsis">Printer</h1>
+          <span class="pill {device.loaded ? 'err' : ''}"><span class="dot"></span>{device.loaded ? 'Unavailable' : 'Connecting…'}</span>
         </div>
-      {/each}
+        <div class="actions row wrap">
+          <button class="btn ghost" onclick={() => identify(undefined)} disabled={!device.online}><Lightbulb size={17} /> Identify</button>
+        </div>
+      </div>
     </section>
   {/if}
 
-  {#if active}
-    <section class="card card-pad job">
-      <div class="row">
-        <div class="grow">
-          <h2 class="ellipsis">{active.name}</h2>
-          <p class="muted small">
-            {active.state === 'pending' ? 'Waiting for the document' : `Page ${active.pages + 1}`} · {formatSize(active.bytes)}
-            received{active.user ? ` · from ${active.user}` : ''}
-          </p>
+  {#each shown as p (p.id)}
+    {@const st = status(p)}
+    {@const active = activeJob(p)}
+    <section class="card hero" class:second={many && p !== shown[0]}>
+      <div class="art"><Printer size={40} strokeWidth={1.5} /></div>
+      <div class="grow">
+        <div class="row wrap">
+          <h1 class="ellipsis">{p.supported ? p.name || 'Printer' : p.device || 'Printer'}</h1>
+          <span class="pill {st.tone}"><span class="dot"></span>{st.text}</span>
         </div>
-        <button class="btn danger" onclick={() => cancel(active.id)}><CircleStop size={17} /> Cancel</button>
-      </div>
-      <div class="bar indeterminate"><div></div></div>
-    </section>
-  {/if}
-
-  <section class="card card-pad">
-    <h2>Ink</h2>
-    {#if p?.supplies.length}
-      <div class="inks">
-        {#each p.supplies as s}
-          <div class="ink">
-            <div class="row"><span class="grow">{s.name}</span><b>{s.level >= 0 ? s.level + '%' : 'unknown'}</b></div>
-            <div class="bar">
-              <div style:width={(s.level >= 0 ? s.level : 0) + '%'} style:background={inkColor(s)}></div>
+        {#if !p.supported}
+          <p class="muted">{p.device || 'This printer'}: not supported. Nothing can be printed on it.</p>
+          {#if p === shown[0]}
+            <div class="actions row wrap">
+              <button class="btn ghost" onclick={() => identify(p)} disabled={!device.online}><Lightbulb size={17} /> Identify</button>
             </div>
+          {/if}
+        {:else}
+          <p class="muted">
+            {p.model}{p.color ? '' : ' · black and white'}{p.connected && p.message && p.message !== st.text ? ` · ${p.message}` : ''}
+          </p>
+          <div class="actions row wrap">
+            <button class="btn primary" onclick={() => chooseUpload(p)} disabled={!p.connected || !p.present}>
+              <Upload size={17} /> Upload &amp; print
+            </button>
+            <button class="btn" onclick={() => chooseFile(p)} disabled={!p.connected || !p.present}>
+              <FolderOpen size={17} /> Print from Files
+            </button>
+            {#if p === shown[0]}
+              <button class="btn ghost" onclick={() => identify(p)} disabled={!device.online}><Lightbulb size={17} /> Identify</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    </section>
+
+    {#if p.supported && p.reasons.length}
+      <section class="card card-pad alerts">
+        {#each p.reasons as r}
+          <div class="row">
+            <CircleAlert size={18} class={r.endsWith('-error') ? 'err' : 'warn'} />
+            <span>{reasonText(r)}</span>
           </div>
         {/each}
-      </div>
-      <p class="muted small">Refilled cartridges report "unknown".</p>
-    {:else}
-      <p class="muted">{p?.connected ? 'The printer has not reported its ink yet.' : 'No printer connected.'}</p>
+      </section>
     {/if}
-  </section>
 
-  <section class="card card-pad">
-    <h2>Recent jobs</h2>
-    {#if p?.jobs.length}
-      <ul class="jobs">
-        {#each p.jobs as j (j.id)}
-          {@const [label, tone] = STATE[j.state] || [j.state, '']}
-          <li class="row">
-            <div class="grow">
-              <div class="ellipsis">{j.name}</div>
-              <div class="muted small">
-                {[`${j.pages} page${j.pages === 1 ? '' : 's'}`, ago(j.time), j.user].filter(Boolean).join(' · ')}
-              </div>
-            </div>
-            <span class="pill {tone}">{label}</span>
-          </li>
-        {/each}
-      </ul>
-    {:else}
-      <p class="muted">No jobs since the printer box started.</p>
+    {#if active}
+      <section class="card card-pad job">
+        <div class="row">
+          <div class="grow">
+            <h2 class="ellipsis">{active.name}</h2>
+            <p class="muted small">
+              {active.state === 'pending' ? 'Waiting for the document' : `Page ${active.pages + 1}`} · {formatSize(active.bytes)}
+              received{active.user ? ` · from ${active.user}` : ''}
+            </p>
+          </div>
+          <button class="btn danger" onclick={() => cancel(p, active.id)}><CircleStop size={17} /> Cancel</button>
+        </div>
+        <div class="bar indeterminate"><div></div></div>
+      </section>
     {/if}
-  </section>
+
+    {#if p.supported}
+      <section class="card card-pad">
+        <h2>{p.color ? 'Ink' : 'Toner'}</h2>
+        {#if p.supplies.length}
+          <div class="inks">
+            {#each p.supplies as s}
+              <div class="ink">
+                <div class="row"><span class="grow">{s.name}</span><b>{s.level >= 0 ? s.level + '%' : 'unknown'}</b></div>
+                <div class="bar">
+                  <div style:width={(s.level >= 0 ? s.level : 0) + '%'} style:background={inkColor(s)}></div>
+                </div>
+              </div>
+            {/each}
+          </div>
+          <p class="muted small">Refilled cartridges report "unknown".</p>
+        {:else}
+          <p class="muted">
+            {p.connected ? `The printer has not reported its ${p.color ? 'ink' : 'toner'} yet.` : 'No printer connected.'}
+          </p>
+        {/if}
+      </section>
+
+      <section class="card card-pad">
+        <h2>Recent jobs</h2>
+        {#if p.jobs.length}
+          <ul class="jobs">
+            {#each p.jobs as j (j.id)}
+              {@const [label, tone] = STATE[j.state] || [j.state, '']}
+              <li class="row">
+                <div class="grow">
+                  <div class="ellipsis">{j.name}</div>
+                  <div class="muted small">
+                    {[`${j.pages} page${j.pages === 1 ? '' : 's'}`, ago(j.time), j.user].filter(Boolean).join(' · ')}
+                  </div>
+                </div>
+                <span class="pill {tone}">{label}</span>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="muted">No jobs since the printer box started.</p>
+        {/if}
+      </section>
+    {/if}
+  {/each}
+
+  <input bind:this={input} type="file" accept="application/pdf,image/*" hidden onchange={upload} />
 
   <section class="card card-pad tips">
     <h2>Other ways to print</h2>
@@ -207,6 +262,9 @@
   .alerts,
   .job {
     grid-column: 1 / -1;
+  }
+  .hero.second {
+    margin-top: 14px;
   }
   .hero {
     display: flex;

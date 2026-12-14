@@ -96,7 +96,7 @@ static oled_state_t base(void)
 
 static void render(const char *dir)
 {
-    scenario_t sc[16];
+    scenario_t sc[24];
     int n = 0;
     oled_state_t s;
 
@@ -122,6 +122,35 @@ static void render(const char *dir)
 
     s = base();
     sc[n++] = (scenario_t){"ready-ink-low", s};
+
+    // two printers behind a hub
+    s = base();
+    s.nprinters = 2;
+    strcpy(s.printers[0].name, "HP Deskjet 2540");
+    s.printers[0].supported = true;
+    s.printers[0].status.connected = true;
+    strcpy(s.printers[1].name, "Brother HL-2140");
+    s.printers[1].supported = true;
+    s.printers[1].status.connected = true;
+    sc[n++] = (scenario_t){"two-printers", s};
+
+    s.printers[1].status.reasons[s.printers[1].status.nreasons++] = "media-empty-error";
+    sc[n++] = (scenario_t){"two-printers-no-paper", s};
+
+    s = base();
+    s.nprinters = 2;
+    strcpy(s.printers[0].name, "Brother HL-2140");
+    s.printers[0].supported = true;
+    s.printers[0].status.connected = true;
+    strcpy(s.printers[1].name, "Officejet Pro 8600 Premium");
+    s.printers[1].status.connected = true;
+    sc[n++] = (scenario_t){"two-printers-unsupported", s};
+
+    s = base();
+    s.print.status.nreasons = 0;
+    s.print.status.message[0] = 0;
+    s.unknown_printer = "HP Deskjet 2540 series";
+    sc[n++] = (scenario_t){"unknown-printer", s};
 
     s = base();
     s.print.status.reasons[s.print.status.nreasons++] = "media-empty-error";

@@ -1,65 +1,61 @@
 // Live device state: the JSON snapshot the server pushes on GET /events
 // (components/airprint/events.c) whenever something changes.
 
-export interface Supply {
-  name: string;
-  color: string;
-  level: number; // 0..100, < 0 unknown
-}
+import {
+  canScan,
+  scannerOwner,
+  parseState,
+  pickPrinter,
+  printable,
+  visible,
+  type PrinterState,
+  type ScanState,
+} from './devicestate';
 
-export interface Job {
-  id: number;
-  name: string;
-  user: string;
-  state: 'pending' | 'held' | 'processing' | 'canceled' | 'aborted' | 'completed';
-  reason: string;
-  pages: number;
-  bytes: number;
-  time: number; // when it was created or ended, s since 1970 (device clock)
-}
+export type { Job, Paper, PrinterState, ScanState, Supply } from './devicestate';
 
-export interface PrinterState {
-  name: string;
-  model: string;
-  connected: boolean;
-  state: 'idle' | 'processing' | 'stopped';
-  message: string;
-  reasons: string[];
-  supplies: Supply[];
-  active: number;
-  jobs: Job[];
-}
+// the chosen printer by its IPP path, which follows the printer's model (its
+// USB slot depends on the order the hub reports the printers); v1 kept the
+// slot number and is ignored
+const CHOICE = 'printer.v2';
 
-export interface ScanState {
-  scanner: boolean;
-  state: 'idle' | 'scanning' | 'done' | 'failed' | 'canceled';
-  mode: 'stream' | 'last';
-  id: string;
-  source: string; // web, stream, button, escl
-  dpi: number;
-  paper: string;
-  width: number;
-  height: number;
-  lines: number;
-  bytes: number;
-  elapsed: number;
-  recent: boolean; // ended in the last 10 minutes
-  error: string;
-  last: number; // bytes of the kept scan, 0 = none
-  last_id: string;
-  last_paper: string;
-  last_dpi: number;
-  button: { dpi: number; paper: string };
+function savedChoice(): string | null {
+  try {
+    return localStorage.getItem(CHOICE);
+  } catch {
+    return null;
+  }
 }
 
 export const device = $state({
   online: false, // the event stream is up
   loaded: false,
-  printer: null as PrinterState | null,
+  printers: [] as PrinterState[],
   scan: null as ScanState | null,
+  chosen: savedChoice(), // the printer picked in the print dialog
 });
 
-type Listener = (prev: { printer: PrinterState | null; scan: ScanState | null }) => void;
+// the printers worth showing (queues, unsupported devices) and those that print
+export const visiblePrinters = () => visible(device.printers);
+export const printablePrinters = () => device.printers.filter(printable);
+// the print dialog's printer: the chosen one, else the first ready one
+export const currentPrinter = () => pickPrinter(device.printers, device.chosen);
+// the one with the scanner (scans and prints exclude each other on it)
+export const scannerPrinter = () => scannerOwner(device.printers);
+
+// a scanner is attached and belongs to a known printer
+export const scanAvailable = () => canScan(device);
+
+export function selectPrinter(path: string) {
+  device.chosen = path;
+  try {
+    localStorage.setItem(CHOICE, path);
+  } catch {
+    /* private mode */
+  }
+}
+
+type Listener = (prev: { printers: PrinterState[]; scan: ScanState | null }) => void;
 const listeners: Listener[] = [];
 
 // called after every snapshot with the previous one
@@ -68,10 +64,11 @@ export function onState(fn: Listener): () => void {
   return () => listeners.splice(listeners.indexOf(fn), 1);
 }
 
-function apply(js: { printer?: PrinterState; scan?: ScanState }) {
-  const prev = { printer: device.printer, scan: device.scan };
-  device.printer = js.printer ?? null;
-  device.scan = js.scan ?? null;
+function apply(js: unknown) {
+  const prev = { printers: device.printers, scan: device.scan };
+  const st = parseState(js as Parameters<typeof parseState>[0]);
+  device.printers = st.printers;
+  device.scan = st.scan;
   device.loaded = true;
   for (const fn of [...listeners]) fn(prev);
 }

@@ -547,7 +547,8 @@ static int cmd_pcl3gui(int dpi, const char *paper, const char *out_path, int npa
         free(rgb);
     }
     int r = npages ? pcl3gui_job_end(&job) : 0;
-    fclose(f);
+    if (fclose(f) != 0)     // a buffered write that failed: the stream is truncated
+        r = 1;
     return r != 0;
 }
 

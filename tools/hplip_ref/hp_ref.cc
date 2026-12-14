@@ -118,5 +118,5 @@ int main(int argc, char **argv)
         job.NewPage();
     }
     job.Cleanup();
-    return 0;
+    return fflush(stdout) != 0 || ferror(stdout);  // a failed write: the stream is truncated
 }

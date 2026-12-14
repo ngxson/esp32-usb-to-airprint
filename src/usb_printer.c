@@ -1029,14 +1029,15 @@ esp_err_t usb_printer_job_end(int slot, bool failed)
     // (aborted below)
     bool unsent = (p->fill && p->fill->num_bytes) || atomic_load(&p->out_inflight) > 0;
     // not everything reached the printer: a disconnect, a stall, a failed
-    // transfer or submit; after a cancel (the user's, not a failure), bytes
-    // cut off
+    // transfer or submit, even if a cancel came after it; after a cancel
+    // (the user's, not a failure), bytes cut off
+    bool out_error = p->out_status != USB_TRANSFER_STATUS_COMPLETED && p->out_status != USB_TRANSFER_STATUS_CANCELED;
     esp_err_t ret = ESP_OK;
-    if (p->gone || !p->connected)
+    if (p->gone || !p->connected || p->stalled || out_error)
         ret = ESP_FAIL;
     else if (p->cancel)
         ret = unsent ? ESP_ERR_NOT_FINISHED : ESP_OK;
-    else if (p->stalled || flushed != ESP_OK || p->out_status != USB_TRANSFER_STATUS_COMPLETED)
+    else if (flushed != ESP_OK || p->out_status != USB_TRANSFER_STATUS_COMPLETED)
         ret = ESP_FAIL;
     if (p->fill) {
         usb_transfer_t *x = p->fill;

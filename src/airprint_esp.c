@@ -563,12 +563,21 @@ static void model_identity(int slot, ident_t *id)
         snprintf(id->name, sizeof(id->name), "%s @ %s", drv->make_model, PRINTER_NAME);
     }
     fit_label(id->name, 2);     // room for " 2": two printers never get the same name
-    for (int j = 0; j < slot; j++)
-        if (slot_live(j) && print_job_driver(j) == drv) {
-            strncat(id->resource, "-2", sizeof(id->resource) - strlen(id->resource) - 1);
-            strncat(id->name, " 2", sizeof(id->name) - strlen(id->name) - 1);
-            break;
+    for (int j = 0; j < slot; j++) {
+        if (!slot_live(j))
+            continue;
+        bool same = print_job_driver(j) == drv;
+        if (!same) {
+            ident_t o;      // another model: a long PRINTER_NAME can cut both names alike
+            model_identity(j, &o);
+            if (strcmp(o.name, id->name) != 0)
+                continue;
         }
+        if (same)
+            strncat(id->resource, "-2", sizeof(id->resource) - strlen(id->resource) - 1);
+        strncat(id->name, " 2", sizeof(id->name) - strlen(id->name) - 1);
+        break;
+    }
 }
 
 // The model paths are reserved for the slots with a supported printer. A

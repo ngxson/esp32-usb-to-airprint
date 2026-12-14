@@ -35,12 +35,14 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import gen_symbols  # noqa: E402
 
 
-def builds():
-    """The build directories with a firmware image: REMOTE_ENV's only, when set."""
+def builds(hardware=False):
+    """The build directories with a firmware image: REMOTE_ENV's only, when set.
+    hardware: not the qemu env's (its app_main is the self test, not the printer)."""
     env = os.environ.get("REMOTE_ENV")
     if env:
         return [os.path.join(BUILDS, env)]
-    return sorted(d for d in glob.glob(os.path.join(BUILDS, "*")) if os.path.exists(os.path.join(d, "firmware.bin")))
+    return sorted(d for d in glob.glob(os.path.join(BUILDS, "*"))
+                  if os.path.exists(os.path.join(d, "firmware.bin")) and not (hardware and os.path.basename(d) == "qemu"))
 
 
 def config_value(key):
@@ -128,7 +130,7 @@ def cmd_upload(ip, a):
     if not path:
         # the image must be the board's own env (esp32s3, supermini): flash and
         # PSRAM settings differ and the board cannot tell
-        found = builds()
+        found = builds(hardware=True)
         if len(found) > 1:
             sys.exit("builds of several envs (%s): set REMOTE_ENV=<env> or give the image" %
                      ", ".join(os.path.basename(d) for d in found))

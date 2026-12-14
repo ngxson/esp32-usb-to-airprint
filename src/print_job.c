@@ -194,14 +194,12 @@ esp_err_t print_job_test_page(int slot, bool dry_run, int dpi, print_stats_t *st
     printer_io_t io = {.write = test_write, .sync = dry_run ? NULL : test_sync, .progress = test_progress, .ctx = &out};
     err = d->test_page(d, &io, dpi, label) == 0 ? ESP_OK : ESP_FAIL;
     if (!dry_run) {
-        if (err != ESP_OK && usb_printer_connected(slot))
-            ESP_LOGW(TAG, "job aborted, resetting printer");
-        if (usb_printer_job_end(slot) != ESP_OK && err == ESP_OK) {
-            ESP_LOGW(TAG, "the end of the test page did not reach the printer");
-            err = ESP_FAIL;
+        // resets the printer after a failure, before releasing it
+        esp_err_t end = usb_printer_job_end(slot, err != ESP_OK);
+        if (end != ESP_OK && err == ESP_OK) {
+            ESP_LOGW(TAG, "the end of the test page did not reach the printer: %s", esp_err_to_name(end));
+            err = end;
         }
-        if (err != ESP_OK && usb_printer_connected(slot))
-            usb_printer_soft_reset(slot);
     }
     stats->bytes = out.bytes;
     stats->crc32 = out.crc;

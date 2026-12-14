@@ -163,14 +163,11 @@ static int job_sync(void *ctx, const char *what)
 static int job_close(void *ctx, bool ok)
 {
     slot_t *s = ctx;
-    // sends the job's last bytes: a cancel may still need the timer
-    bool sent = usb_printer_job_end(s->slot) == ESP_OK;
+    // sends the job's last bytes (a cancel may still need the timer), and
+    // resets the printer after a failure before releasing it
+    bool sent = usb_printer_job_end(s->slot, !ok) == ESP_OK;
     esp_timer_stop(s->cancel_timer);
     s->job_running = false;
-    if ((!ok || !sent) && usb_printer_connected(s->slot)) {
-        ESP_LOGW(TAG, "[%d] job failed, resetting printer", s->slot);
-        usb_printer_soft_reset(s->slot);
-    }
     return sent ? 0 : -1;
 }
 
@@ -399,6 +396,22 @@ static bool owns_scanner_hook(void *ctx)
     return owns_scanner(ctx);
 }
 
+// An mDNS instance name is one DNS label: at most 63 bytes. The name is cut
+// there (on a UTF-8 character boundary), keeping room for a suffix.
+#define MDNS_LABEL_MAX 63
+static void fit_label(char *name, size_t reserve)
+{
+    size_t max = MDNS_LABEL_MAX - reserve, n = strlen(name);
+    if (n <= max)
+        return;
+    n = max;
+    while (n > 0 && ((unsigned char)name[n] & 0xc0) == 0x80)
+        n--;            // name[n] is a continuation byte: cut before its character
+    while (n > 0 && name[n - 1] == ' ')
+        n--;
+    name[n] = '\0';
+}
+
 // The printer service of a slot's driver
 static esp_err_t announce_printer(slot_t *s, const char *hostname)
 {
@@ -440,15 +453,20 @@ static esp_err_t announce_printer(slot_t *s, const char *hostname)
         return err;
     }
     // "_universal" is what iOS looks for; "_print" is IPP Everywhere
-    mdns_service_subtype_add_for_host(s->cfg.name, "_ipp", "_tcp", NULL, "_universal");
-    mdns_service_subtype_add_for_host(s->cfg.name, "_ipp", "_tcp", NULL, "_print");
+    err = mdns_service_subtype_add_for_host(s->cfg.name, "_ipp", "_tcp", NULL, "_universal");
+    if (err == ESP_OK)
+        err = mdns_service_subtype_add_for_host(s->cfg.name, "_ipp", "_tcp", NULL, "_print");
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "cannot announce \"%s\" to iOS: %s", s->cfg.name, esp_err_to_name(err));
+        return err;
+    }
     ESP_LOGI(TAG, "announced \"%s\" as %s.local:%d%s", s->cfg.name, hostname, IPP_PORT, s->cfg.resource);
     return ESP_OK;
 }
 
 // eSCL scanner (AirScan): macOS Image Capture / Preview, sane-airscan, Windows.
 // Under the name and UUID of the printer it belongs to.
-static void announce_scanner(slot_t *s, const char *hostname)
+static esp_err_t announce_scanner(slot_t *s, const char *hostname)
 {
     char adminurl[96], icon[96];
     snprintf(adminurl, sizeof(adminurl), "http://%s.local/", hostname);
@@ -470,6 +488,7 @@ static void announce_scanner(slot_t *s, const char *hostname)
     esp_err_t err = mdns_service_add(s->cfg.name, "_uscan", "_tcp", WEB_PORT, scan_txt, sizeof(scan_txt) / sizeof(scan_txt[0]));
     if (err != ESP_OK)
         ESP_LOGW(TAG, "cannot announce the scanner: %s", esp_err_to_name(err));
+    return err;
 }
 
 // a supported printer is attached to the slot: it holds its model's queue
@@ -485,24 +504,32 @@ static bool slot_visible(int slot)
     return slot == 0 || slot_live(slot);
 }
 
+// a service could not be added (out of memory): the next refresh
+// (airprint_esp_driver_changed) announces everything again
+static bool s_mdns_incomplete;
+
 // The services of every visible printer, and the scanner with the printer it belongs to
 static esp_err_t announce(const char *hostname)
 {
     esp_err_t err = ESP_OK;
+    bool incomplete = false;
     slot_t *scanner_owner = NULL;
     for (int i = 0; i < s_nslots; i++) {
         slot_t *s = &s_slots[i];
-        s->announced = slot_visible(i);
+        s->announced = slot_visible(i);     // what should be in mDNS
         if (!s->announced)
             continue;
         esp_err_t e = announce_printer(s, hostname);
+        if (e != ESP_OK)
+            incomplete = true;
         if (i == 0)
             err = e;
         if (owns_scanner(s))
             scanner_owner = s;
     }
-    if (scanner_owner)
-        announce_scanner(scanner_owner, hostname);
+    if (scanner_owner && announce_scanner(scanner_owner, hostname) != ESP_OK)
+        incomplete = true;
+    s_mdns_incomplete = incomplete;
     return err;
 }
 
@@ -512,7 +539,10 @@ static esp_err_t start_mdns(const char *hostname)
     if (err != ESP_OK)
         return err;
     mdns_hostname_set(hostname);
-    mdns_instance_name_set(PRINTER_NAME);
+    char instance[MDNS_LABEL_MAX + 1];
+    snprintf(instance, sizeof(instance), "%s", PRINTER_NAME);
+    fit_label(instance, 0);
+    mdns_instance_name_set(instance);
     return announce(hostname);
 }
 
@@ -532,6 +562,7 @@ static void model_identity(int slot, ident_t *id)
         snprintf(id->resource, sizeof(id->resource), "/ipp/%s", drv->id);
         snprintf(id->name, sizeof(id->name), "%s @ %s", drv->make_model, PRINTER_NAME);
     }
+    fit_label(id->name, 2);     // room for " 2": two printers never get the same name
     for (int j = 0; j < slot; j++)
         if (slot_live(j) && print_job_driver(j) == drv) {
             strncat(id->resource, "-2", sizeof(id->resource) - strlen(id->resource) - 1);
@@ -571,8 +602,10 @@ static void make_identity(int slot, ident_t *id, const uint8_t mac[6])
         }
         if (!have) {
             snprintf(id->resource, sizeof(id->resource), "/ipp/print%d", slot + 1);
-            snprintf(id->name, sizeof(id->name), "%s @ %s (%d)", print_job_driver(slot)->make_model, PRINTER_NAME,
-                     slot + 1);
+            snprintf(id->name, sizeof(id->name), "%s @ %s", print_job_driver(slot)->make_model, PRINTER_NAME);
+            fit_label(id->name, 4);
+            size_t n = strlen(id->name);
+            snprintf(id->name + n, sizeof(id->name) - n, " (%d)", slot + 1);
         }
     }
     // the built-in model keeps the board's UUID of before; others hash their path
@@ -650,6 +683,8 @@ void airprint_esp_driver_changed(void)
         if (slot_visible(i) != s->announced)
             changed = true;
     }
+    if (s_mdns_incomplete)
+        changed = true;     // retry what failed
     const printer_driver_t *scan_before = s_scan_drv;
     int scan_slot_before = s_scan_slot;
     set_scan_identity();

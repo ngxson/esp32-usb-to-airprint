@@ -1011,7 +1011,7 @@ esp_err_t usb_printer_wait_response(int slot, const char *needle, uint32_t timeo
     return ESP_ERR_TIMEOUT;
 }
 
-esp_err_t usb_printer_job_end(int slot)
+esp_err_t usb_printer_job_end(int slot, bool failed)
 {
     printer_t *p = slot_of(slot);
     if (!p)
@@ -1021,13 +1021,23 @@ esp_err_t usb_printer_job_end(int slot)
     // end: send them and wait for them, so the job only ends once the
     // printer has everything. Not after a cancel or a failed transfer
     // (job_check stops the flush).
+    esp_err_t flushed = ESP_OK;
     if (((p->fill && p->fill->num_bytes) || atomic_load(&p->out_inflight) > 0) && job_check(p) == ESP_OK &&
-        usb_printer_flush(slot) != ESP_OK)
+        (flushed = usb_printer_flush(slot)) != ESP_OK)
         ESP_LOGW(TAG, "[%d] the end of the job did not reach the printer", slot);
+    // bytes a cancel left behind: in the transfer being filled, or in flight
+    // (aborted below)
+    bool unsent = (p->fill && p->fill->num_bytes) || atomic_load(&p->out_inflight) > 0;
     // not everything reached the printer: a disconnect, a stall, a failed
-    // transfer (a cancel is the user's: not a failure)
-    esp_err_t ret = p->gone || !p->connected ||
-                    (!p->cancel && (p->stalled || p->out_status != USB_TRANSFER_STATUS_COMPLETED)) ? ESP_FAIL : ESP_OK;
+    // transfer or submit; after a cancel (the user's, not a failure), bytes
+    // cut off
+    esp_err_t ret = ESP_OK;
+    if (p->gone || !p->connected)
+        ret = ESP_FAIL;
+    else if (p->cancel)
+        ret = unsent ? ESP_ERR_NOT_FINISHED : ESP_OK;
+    else if (p->stalled || flushed != ESP_OK || p->out_status != USB_TRANSFER_STATUS_COMPLETED)
+        ret = ESP_FAIL;
     if (p->fill) {
         usb_transfer_t *x = p->fill;
         p->fill = NULL;
@@ -1038,6 +1048,12 @@ esp_err_t usb_printer_job_end(int slot)
         abort_endpoint(p, p->ep_out);
     if (p->out_failed != USB_TRANSFER_STATUS_COMPLETED)
         recover_out(p);
+    // a job cut short leaves the printer mid-stream: reset it while the
+    // device is still this job's (a scan could take it once released)
+    if ((failed || ret != ESP_OK) && !p->gone && p->connected) {
+        ESP_LOGW(TAG, "[%d] job failed, resetting printer", slot);
+        usb_printer_soft_reset(slot);
+    }
     p->job_active = false;
     return ret;
 }

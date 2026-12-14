@@ -56,7 +56,11 @@ esp_err_t usb_printer_flush(int slot);
 // ESP_OK = found, ESP_ERR_TIMEOUT = not seen in time, ESP_ERR_NOT_SUPPORTED =
 // the printer has no bulk IN endpoint.
 esp_err_t usb_printer_wait_response(int slot, const char *needle, uint32_t timeout_ms);
-esp_err_t usb_printer_job_end(int slot);    // ESP_FAIL: the job's data did not all reach the printer
+// Ends the job and releases the device. failed: the caller's job failed.
+// ESP_FAIL: the job's data did not all reach the printer; ESP_ERR_NOT_FINISHED:
+// a cancel (usb_printer_cancel) cut it off. Either way, and when failed, the
+// printer is reset (SOFT_RESET) before the device is released.
+esp_err_t usb_printer_job_end(int slot, bool failed);
 
 // Abort a running job from any task: stops pending transfers and makes the
 // job's write/flush calls fail with ESP_ERR_INVALID_STATE.

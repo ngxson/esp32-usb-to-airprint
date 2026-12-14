@@ -42,6 +42,8 @@ components/printers/    portable C: the printer drivers
   printers.c            the list of drivers, printer_driver_find(), printer_driver_match()
   canon_pixma.c         Canon MG2500 and 22 related series: canon_bjl + bjl_render, test
                         page, IVEC status
+  brother_hbp.c         Brother host-based laser stream (PJL + line deltas, brlaser's format)
+  brother_laser.c       Brother HL-2140: gray -> clustered-dot halftone -> brother_hbp, test page
 components/scanner/     portable C (pthreads)
   pixma_scan.c          MG2500 scan protocol (from SANE's pixma backend)
   jpeg_enc.c            baseline JPEG encoder fed line by line (integer only)
@@ -94,6 +96,8 @@ tools/
   raster_to_png.py      shows a URF / PWG document as a PNG
   check_jpeg.py         strict JPEG decode (djpeg), size, dpi, PSNR against a reference
   compare_gutenprint.py byte-for-byte comparison against Gutenprint
+  compare_brlaser.py    the Brother encoder byte-for-byte against brlaser's (brlaser_ref/build_ref.sh first)
+  hbp_decode.py         decodes a Brother stream, validates it, renders PNGs
   gutenprint_ref/       builds Gutenprint 5.3.5 and renders its reference streams (MG2500 and
                         one model per canon_bjl stream variant; GP_DRIVER=<driver> for others)
   gen_local_config.py   PlatformIO pre-script: .env.example + .env -> src/local_config.h
@@ -140,7 +144,7 @@ cd web && npm run check             # svelte-check (types)
 The npm registry configured on this Mac does not answer; install with `npm install --registry=https://registry.npmjs.org/`. `typescript` stays at 6.x: `svelte-check` 4.7 refuses 7.
 
 What the host tests cover:
-- `bjl_host selftest`: encoder unit tests; every driver's test page against the direct `canon_bjl` one; the choice of driver for a device (`printer_driver_match`: USB ids, model names with and without " series", other makers); test page streams decoded by `bjl_decode.py`.
+- `bjl_host selftest`: encoder unit tests; every Canon driver's test page against the direct `canon_bjl` one; the Brother line coding decoded back (4000 lines: blank, noise, runs, over 254 edits) and its job frame; the choice of driver for a device (`printer_driver_match`: USB ids, model names with and without " series", other makers); test page streams decoded by `bjl_decode.py`.
 - `GUTENPRINT=1`: our encoder fed Gutenprint's ink planes must reproduce Gutenprint's stream byte for byte: the MG2500 at 300 and 600 dpi, Letter, 2 pages, and the same four for one Gutenprint model of each other stream variant (`compare_gutenprint.py --model`).
 - `scan_host selftest`: the pixma protocol against `fake_scanner` at 75-600 dpi and odd areas (x not a multiple of 32, a 6 px strip at the right edge), busy retries, a consumer stopping the scan, a cancel during warm-up, a scanner error mid-image, invalid parameters. Every delivered line is compared pixel by pixel with the test page; the fake flags any protocol violation, unread reply or unclosed session. JPEG encoder: odd sizes, padding, early finish.
 - `scan_host scan`: whole pipeline to JPEG for A4/Letter at 150-600 dpi, checked by `check_jpeg.py` (djpeg strict decode, size, dpi, PSNR >= 38 dB).
@@ -227,6 +231,20 @@ port status 0x18 (selected, no error)
 - Back channel: when read, the printer answers with about 1 KB of `GetStatusResponse` XML (status, `status_detail` such as `MarkerSupplyAttention`, Canon fields such as `CIR:CL=000,BK=UK` for ink), e.g. `idle (MarkerSupplyAttention) BST:04;...;CTK:CL,LOW,/,BK,SETZ; CIR:CL=000,BK=UK;...`. Poll it at most every 2 s when idle and every 250 ms during a job, and reassemble replies from the 512-byte reads. Like Canon's driver, we wait up to 5 s for the `StartJob`/`ModeShift` replies and up to 180 s for `EndJob` (the page is done), and carry on if a reply never comes.
 - Cancel: stop at a line boundary, finish the page (eject) and end the job. If the printer stops accepting data, after 8 s abort the transfer and send the printer-class SOFT_RESET. The SOFT_RESET also comes from `usb_printer_job_end`, before the device is released (a scan could take it after), when the job's data did not all reach the printer: a failed or stalled transfer, a cancel that cut bytes off, or a driver whose `job_end` / `job_abort` failed. A job whose raster failed (bad data, client gone) but whose driver finished the stream cleanly (the Canon pads and ejects the sheet) gets no reset.
 
+## Printer protocol (Brother HL-2140, host-based laser)
+
+Printed on paper (2026-12-14, an HL-2140 behind a USB hub on a Super Mini): AirPrint from iOS and Windows, A4 and Letter test pages (solid black, 25/50/75 % gray, black and gray text, a large bold title, thin lines).
+
+- Source: brlaser (https://github.com/pdewacht/brlaser, GPL-2.0-or-later), which lists "HL-2140 series" with the Device ID `MFG:Brother;CMD:PJL,HBP;MDL:HL-2140 series;CLS:PRINTER;`. Our encoder (`brother_hbp.c`, MIT) is written from the format; `tools/compare_brlaser.py` builds brlaser's own encoder from a pinned download (`tools/brlaser_ref/build_ref.sh`, never in the firmware) and must get the same bytes for the same 1-bit pages (document, noise, blank, Letter, 2 pages, 1200 dpi): identical on all six (run 2026-12-13). The format is described in `brother_hbp.h`.
+- Job: 128 NUL bytes, PJL `JOB NAME`, then once per job the PJL page settings (`RAS1200MODE`, `RESOLUTION`, `ECONOMODE OFF`, `SOURCETRAY AUTO`, `MEDIATYPE PLAIN`, `PAPER A4|LETTER`, `PAGEPROTECT AUTO`, `ORIENTATION PORTRAIT`), `ENTER LANGUAGE = PCL`, `ESC E`, `ESC &l1X`. A page: `ESC *b1030m`, blocks `<n>w NUL <lines>` (under 16350 bytes, a new block every 64 lines), `1030M FF`. Lines are 1 bit per pixel, each coded as edits against the line above (replace / repeat, at most 254 edits), the first line of a block on its own; blank = `0xFF`. PJL `EOJ` at the end.
+- The driver: 600 dpi always (brlaser only trusts 300 dpi mode on some models): a 300 dpi page has its pixels doubled, so the web UI's 300 dpi and AirPrint clients that pick 300 still print. Lines span the whole paper up to A4's width (A4 4960 x 7015, Letter 4960 x 6600 at 600 dpi: on Letter, 5100-dot lines printed only the start of each object, up to the next 64-line block, as if the first line of every block, sent whole, were dropped; A4 printed right, 2026-12-14; Letter loses its rightmost 6 mm); a short page is padded white, a wider one cropped. Gray (RGB through `(77 R + 150 G + 29 B) / 256`) becomes toner through an 8 x 8 clustered-dot screen at 45 degrees (two dots per cell, 106 lpi, 65 levels): pure black and white stay solid. No tone curve yet: mid-tones may print dark (toner spreads), to be tuned on paper.
+- No status from the printer (no IVEC); out of paper comes from the USB port status as for every printer. USB id 04f9:0033 (seen), else the MDL. 1200 dpi (HQ1200, `RAS1200MODE = TRUE` with 1200 x 1200 data) is in the encoder, not offered by the driver.
+- Margins as brlaser's (8 pt, 16 pt at the top).
+- Differences from brlaser's framing that do not change the driver's output: the page settings are sent once per job (brlaser repeats them when they change between pages; ours never change within a job), and `ESC *b1030m` / `1030M FF` are always sent (brlaser skips them for a page with no lines; the driver always sends the full height).
+- Each page is spooled whole (PSRAM, grown in 64 KB steps, 192 KB of PSRAM left free) and sent at its end: the engine starts once a page begins and does not wait for data. Seen 2026-12-14: a Letter page from iOS that came in at 20 KB/s printed with most of it missing (the bottom of the title and of a button, text lines cut), while an A4 job from Windows that arrived at once printed fine. Without the memory the rest of the page streams (logged in the job's stats). An aborted page is dropped from the spool: the printer gets the job header and the PJL end of job only.
+- The IPP job completes when its bytes are sent, not when the sheet is out: there is no back channel to wait on (the Canon waits for `EndJob`).
+- The 16 KB block buffer is allocated from PSRAM (`HBP_MALLOC_BULK`); the halftone only runs over each line's inked span. The test page frame sits 1 mm inside the driver's margins and has no text (no font outside canon_bjl's test page).
+
 ## Scanner protocol (MG2500 series)
 
 Verified on the real scanner (2026-10-03): the first scan worked unchanged.
@@ -299,7 +317,7 @@ Verified on the real scanner (2026-10-03): the first scan worked unchanged.
 - mDNS: `_ipp._tcp` on port 631 with the `_universal` subtype (needed by iOS) and `_print` (IPP Everywhere). Instance names are cut to one DNS label (63 bytes, on a UTF-8 boundary, with room for the ` 2` / ` (n)` suffixes); a service or subtype that could not be added is retried at the next refresh (`airprint_esp_driver_changed`). The TXT record follows Bonjour Printing, with `URF=V1.4,CP1,W8,SRGB24,RS300-600,MT1,PQ3-4-5`, `air=none`, `Scan=T`. Plus `_uscan._tcp` (eSCL). `CONFIG_MDNS_MAX_SERVICES=4`.
 - Operations: Print-Job, Validate-Job, Create-Job, Send-Document, Cancel-Job, Cancel-My-Jobs, Close-Job, Get-Job-Attributes, Get-Jobs, Get-Printer-Attributes, Identify-Printer (flashes the LED blue).
 - Formats: `image/urf` and `image/pwg-raster` (8-bit sRGB or sgray, 300/600 dpi, sniffed for `application/octet-stream`). The page's dpi picks the printer mode, and its height picks the paper (under 11.35 in means Letter).
-- A job that ends early (client gone, cancel, bad data) is finished by the driver's `job_end` (the Canon pads and ejects the sheet). Logged as "ended early".
+- A job that ends early (client gone, cancel, bad data) is finished by the driver's `job_end` (the Canon pads and ejects the sheet), or by `job_abort` when the driver has one: the Brother then drops the spooled partial page and sends only the PJL end of job, so the laser gets no page with a band on it (seen on the HL-2140 before: a sheet with only a band at the top). Logged as "ended early".
 - The job table is a ring shared by the printers; a new job never takes the entry of another printer's job in progress (all taken: busy). A request for a path no printer has gets HTTP 404 (only `/`, `/ipp`, `/ipp/` mean printer 0), so a stale queue never prints on another printer of another model. The exception: two printers of the same model, the first unplugged: the second takes the unsuffixed path (`/ipp/<id>`) and a queue saved for the first prints on it.
 - Pipeline: socket -> raster decoder (one line at a time) -> `bjl_render` (crop to the printable area, sRGB -> CMYK with full black generation `C = (c-k)/(1-k)`, dot gain curve, ordered dither) -> `canon_bjl` -> `job_write` hook. One job at a time per printer; a second one gets `server-error-busy`.
 - iOS flow seen on hardware: Validate-Job, Create-Job, then Send-Document with URF at 600 dpi colour. No IPPS was needed.

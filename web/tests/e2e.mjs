@@ -3,7 +3,7 @@
 // upload a PDF and print it, scan, a button scan that two browsers receive,
 // Process (rotate, ID card, PDF export) and the phone layout. Screenshots go
 // to host/out/ui-*.png. With a second printer (the host server started with
-// PRINTER_DRIVER=canon-mg2500,canon-ip2800, slot 1 at /ipp/print2), it is
+// PRINTER_DRIVER=canon-mg2500,brother-hl2140, slot 1 at /ipp/print2), it is
 // shown on the Printer page and a page is printed on it too.
 //
 //   BASE=http://localhost:8641 SERVER_PID=<pid> node tests/e2e.mjs

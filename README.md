@@ -39,6 +39,7 @@ Turns any USB-only printers into a wireless printer and scanner. An ESP32-S3 boa
 | 🟡 MX340, MX350 | MX340 to MX358 | yes (glass only) |
 | 🟡 MX360, MX410, MX420 | MX360 to MX428 | yes (glass only) |
 | 🟢 Grozziie TP732H 80 mm thermal label printer | TP732H (USB 4c4a:c200) | no scanner |
+| 🟢 Brother HL-2140 | HL-2140 (monochrome laser) | no scanner |
 
 - 🟢 Validated on real printer
 - 🟡 Expected to work, not tested on real hardware yet.
@@ -143,4 +144,4 @@ Each printer model is a driver in `components/printers/`, listed in `printers.c`
 
 MIT, see [LICENSE](LICENSE).
 
-The printer and scanner protocols follow [Gutenprint](https://gimp-print.sourceforge.io/) and [SANE](http://www.sane-project.org/)'s pixma backend. The JPEG encoder's DCT is a translation of libjpeg's `jfdctint.c`: this software is based in part on the work of the Independent JPEG Group. The web UI bundles [Svelte](https://svelte.dev/) (MIT) and [pdf.js](https://mozilla.github.io/pdf.js/) (Apache-2.0).
+The printer and scanner protocols follow [Gutenprint](https://gimp-print.sourceforge.io/) and [SANE](http://www.sane-project.org/)'s pixma backend; the Brother laser stream follows [brlaser](https://github.com/pdewacht/brlaser) (only compared against in the tests, not included). The JPEG encoder's DCT is a translation of libjpeg's `jfdctint.c`: this software is based in part on the work of the Independent JPEG Group. The web UI bundles [Svelte](https://svelte.dev/) (MIT) and [pdf.js](https://mozilla.github.io/pdf.js/) (Apache-2.0).

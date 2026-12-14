@@ -1117,13 +1117,17 @@ static int print_document(conn_t *c, job_t *j)
     bool link_ok = true;
     if (p->drv_job) {
         // the driver finishes the job whatever happened (cancel, bad data,
-        // client gone): a partly printed sheet is ejected
+        // client gone): a partly printed sheet is ejected, unless the
+        // printer holds whole pages (job_abort: the partial page is dropped)
         if (!ok) {
             const char *why = canceled ? "canceled" : r == 0 ? "no page" : !p->stop ? raster_strerror(r)
                               : p->err ? "unprintable page" : "printer error";
             LOGW("job %d: ended early (%s), %u bytes received", j->id, why, (unsigned)j->bytes);
         }
-        link_ok = cfg->driver->job_end(p->drv_job) == 0;
+        if (!ok && cfg->driver->job_abort)
+            link_ok = cfg->driver->job_abort(p->drv_job) == 0;
+        else
+            link_ok = cfg->driver->job_end(p->drv_job) == 0;
         if (!link_ok)
             ok = false;
     }

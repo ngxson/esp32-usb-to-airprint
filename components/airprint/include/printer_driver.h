@@ -69,7 +69,7 @@ typedef struct printer_driver {
     int (*job_end)(void *job);
     // optional: ends the job after an error, a cancel or a client that went
     // away, without finishing a partly sent page, and frees it. For printers
-    // that hold a whole page before printing it (lasers), where a
+    // that hold a whole page before printing it (lasers, the HP), where a
     // padded page is a sheet with a band on it. NULL: job_end. Same returns.
     int (*job_abort)(void *job);
     // optional: a line about the job for the log (render time, ...)

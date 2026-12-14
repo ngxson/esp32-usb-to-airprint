@@ -44,6 +44,5 @@ int main(int argc, char **argv)
             fclose(page);
         }
     }
-    fclose(out);
-    return 0;
+    return fclose(out) != 0;   // a buffered write that failed: the stream is truncated
 }

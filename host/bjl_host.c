@@ -170,7 +170,8 @@ static int cmd_hbp(int dpi, const char *paper, const char *out_path, int npages,
         free(bits);
     }
     int r = hbp_job_end(&job);
-    fclose(f);
+    if (fclose(f) != 0)     // a buffered write that failed: the stream is truncated
+        r = 1;
     return r != 0;
 }
 
@@ -187,7 +188,8 @@ static int cmd_driver(const char *id, int dpi, const char *out_path)
         return 1;
     printer_io_t io = {.write = file_write, .ctx = f};
     int r = d->test_page(d, &io, dpi, TESTPAGE_DRYRUN_INFO);
-    fclose(f);
+    if (fclose(f) != 0)     // a buffered write that failed: the stream is truncated
+        r = 1;
     return r != 0;
 }
 

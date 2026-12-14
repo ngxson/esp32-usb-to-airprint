@@ -80,6 +80,8 @@ static int spool_flush(brother_job_t *j)
     if (j->spool_len)
         r = j->io.write(j->io.ctx, j->spool, j->spool_len) < 0 ? -1 : 0;
     j->spool_len = 0;
+    if (r && !j->hbp.err)
+        j->hbp.err = r;     // sticky, as the encoder's own errors: the job fails
     return r;
 }
 
@@ -341,7 +343,7 @@ const printer_driver_t brother_hl2140_driver = {
     .papers = PAPERS,
     .npapers = 2,
     .margin_left = 282,
-    .margin_right = 282,
+    .margin_right = 593,    // lines stop at 4960 dots: Letter loses 5.93 mm on the right (A4 0.3 mm)
     .margin_top = 564,
     .margin_bottom = 282,
     .job_begin = job_begin,

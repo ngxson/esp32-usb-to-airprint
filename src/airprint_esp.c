@@ -1,5 +1,6 @@
 #include "airprint_esp.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -60,9 +61,10 @@ static char s_hostname[64];
 static uint8_t s_mac[6];
 static SemaphoreHandle_t s_identity_lock;   // the announced models (airprint_esp_driver_changed)
 static const printer_driver_t *s_scan_drv;  // the model eSCL names
+static int s_scan_slot;                     // the printer the scanner belongs to (usb_scanner_slot(), else 0)
 static void (*s_on_job_state)(bool);
-static volatile int s_active;       // jobs and scans running (the LED)
-static portMUX_TYPE s_active_mux = portMUX_INITIALIZER_UNLOCKED;
+static int s_active;                // jobs and scans running (the LED)
+static pthread_mutex_t s_active_lock = PTHREAD_MUTEX_INITIALIZER;
 
 // The shared buffer takes all the PSRAM but this much, left for everything
 // else (encoder strips, raster buffers, ...)
@@ -158,16 +160,18 @@ static int job_sync(void *ctx, const char *what)
     return print_job_sync(s->slot, what);
 }
 
-static void job_close(void *ctx, bool ok)
+static int job_close(void *ctx, bool ok)
 {
     slot_t *s = ctx;
-    usb_printer_job_end(s->slot);   // sends the job's last bytes: a cancel may still need the timer
+    // sends the job's last bytes: a cancel may still need the timer
+    bool sent = usb_printer_job_end(s->slot) == ESP_OK;
     esp_timer_stop(s->cancel_timer);
     s->job_running = false;
-    if (!ok && usb_printer_connected(s->slot)) {
+    if ((!ok || !sent) && usb_printer_connected(s->slot)) {
         ESP_LOGW(TAG, "[%d] job failed, resetting printer", s->slot);
         usb_printer_soft_reset(s->slot);
     }
+    return sent ? 0 : -1;
 }
 
 static void cancel_timeout(void *arg)
@@ -191,16 +195,17 @@ static void job_cancel(void *ctx)
     esp_timer_start_once(s->cancel_timer, CANCEL_FORCE_MS * 1000ULL);
 }
 
-// jobs on both printers and a scan can run at once: the LED shows any
+// jobs on both printers and a scan can run at once: the LED shows any. The
+// callback runs under the lock, so the states arrive in the order the
+// count changed (a job ending cannot overwrite the start of the next one)
 static void job_state(void *ctx, bool printing)
 {
-    taskENTER_CRITICAL(&s_active_mux);
+    pthread_mutex_lock(&s_active_lock);
     int n = s_active + (printing ? 1 : -1);
     s_active = n < 0 ? 0 : n;
-    bool any = s_active > 0;
-    taskEXIT_CRITICAL(&s_active_mux);
     if (s_on_job_state)
-        s_on_job_state(any);
+        s_on_job_state(s_active > 0);
+    pthread_mutex_unlock(&s_active_lock);
 }
 
 static void identify(void *ctx)
@@ -261,7 +266,7 @@ static int dev_job_sync(void *ctx, const char *what)
     return 0;
 }
 
-static void dev_job_close(void *ctx, bool ok)
+static int dev_job_close(void *ctx, bool ok)
 {
     if (s_cap)
         sbuf_release(SBUF_PRINT, s_cap_truncated ? 0 : s_cap_len);
@@ -275,6 +280,7 @@ static void dev_job_close(void *ctx, bool ok)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    return 0;
 }
 
 static bool web_http(airprint_http_t *h, const char *method, const char *path)
@@ -379,6 +385,20 @@ static void alloc_shared_buf(void)
 
 // ---------------------------------------------------------------------------
 
+static bool slot_visible(int slot);
+
+// The printer the scanner belongs to: the slot holding the claimed scanner
+// interface (else printer 0), when its model has one
+static bool owns_scanner(const slot_t *s)
+{
+    return s->slot == s_scan_slot && s->cfg.driver && s->cfg.driver->scanner && slot_visible(s->slot);
+}
+
+static bool owns_scanner_hook(void *ctx)
+{
+    return owns_scanner(ctx);
+}
+
 // The printer service of a slot's driver
 static esp_err_t announce_printer(slot_t *s, const char *hostname)
 {
@@ -411,7 +431,7 @@ static esp_err_t announce_printer(slot_t *s, const char *hostname)
         {"Transparent", "T"},
         {"Binary", "T"},
         {"TBCP", "F"},
-        {"Scan", drv->scanner && drv == s_scan_drv ? "T" : "F"},    // the eSCL scanner, same UUID
+        {"Scan", owns_scanner(s) ? "T" : "F"},    // the eSCL scanner, same UUID
         {"Fax", "F"},
     };
     esp_err_t err = mdns_service_add(s->cfg.name, "_ipp", "_tcp", IPP_PORT, txt, sizeof(txt) / sizeof(txt[0]));
@@ -452,13 +472,17 @@ static void announce_scanner(slot_t *s, const char *hostname)
         ESP_LOGW(TAG, "cannot announce the scanner: %s", esp_err_to_name(err));
 }
 
+// a supported printer is attached to the slot: it holds its model's queue
+static bool slot_live(int slot)
+{
+    usb_printer_info_t info;
+    return usb_printer_get_info(slot, &info) && info.supported;
+}
+
 // printer 0 always; printer 1 while a supported printer is in its slot
 static bool slot_visible(int slot)
 {
-    if (slot == 0)
-        return true;
-    usb_printer_info_t info;
-    return usb_printer_get_info(slot, &info) && info.supported;
+    return slot == 0 || slot_live(slot);
 }
 
 // The services of every visible printer, and the scanner with the printer it belongs to
@@ -474,7 +498,7 @@ static esp_err_t announce(const char *hostname)
         esp_err_t e = announce_printer(s, hostname);
         if (i == 0)
             err = e;
-        if (!scanner_owner && s->cfg.driver->scanner && s->cfg.driver == s_scan_drv)
+        if (owns_scanner(s))
             scanner_owner = s;
     }
     if (scanner_owner)
@@ -496,44 +520,59 @@ static esp_err_t start_mdns(const char *hostname)
 // printer gets depends on the order the hub reports them, and clients keep
 // a queue by name and UUID (iOS) or path. The model the firmware is built
 // for is PRINTER_NAME at /ipp/print (as with one printer); any other model is
-// "<model> @ <PRINTER_NAME>" at /ipp/<driver id>. A second printer of the same
-// model gets " 2" / "-2". Printer 1's empty slot keeps /ipp/print2 (unused).
-static void make_identity(int slot, ident_t *id, const uint8_t mac[6])
+// "<model> @ <PRINTER_NAME>" at /ipp/<driver id>. A second attached printer
+// of the same model gets " 2" / "-2".
+static void model_identity(int slot, ident_t *id)
 {
     const printer_driver_t *drv = print_job_driver(slot);
-    bool own = drv == print_job_default_driver();
-    if (!slot_visible(slot)) {
-        // an empty slot keeps its last printer's path (a queue held for it
-        // answers "not connected", not another printer) unless that printer
-        // came back in another slot
-        const ident_t *last = s_slots[slot].id_live;
-        bool keep = last && strcmp(last->resource, "/ipp/print2") != 0;
-        for (int j = 0; j < s_nslots && keep; j++)
-            if (j != slot && slot_visible(j) && s_slots[j].id_live &&
-                strcmp(s_slots[j].id_live->resource, last->resource) == 0)
-                keep = false;
-        if (keep) {
-            *id = *last;
-            return;
-        }
-        snprintf(id->resource, sizeof(id->resource), "/ipp/print2");
-        snprintf(id->name, sizeof(id->name), "%s @ %s (2)", drv->make_model, PRINTER_NAME);
+    if (drv == print_job_default_driver()) {
+        snprintf(id->resource, sizeof(id->resource), "/ipp/print");
+        snprintf(id->name, sizeof(id->name), "%s", PRINTER_NAME);
     } else {
-        if (own)
-            snprintf(id->resource, sizeof(id->resource), "/ipp/print");
-        else
-            snprintf(id->resource, sizeof(id->resource), "/ipp/%s", drv->id);
-        if (own)
-            snprintf(id->name, sizeof(id->name), "%s", PRINTER_NAME);
-        else
-            snprintf(id->name, sizeof(id->name), "%s @ %s", drv->make_model, PRINTER_NAME);
-        for (int j = 0; j < slot; j++) {
-            const ident_t *o = s_slots[j].id_live;
-            if (o && slot_visible(j) && strcmp(o->resource, id->resource) == 0) {
-                strncat(id->resource, "-2", sizeof(id->resource) - strlen(id->resource) - 1);
-                strncat(id->name, " 2", sizeof(id->name) - strlen(id->name) - 1);
-                break;
+        snprintf(id->resource, sizeof(id->resource), "/ipp/%s", drv->id);
+        snprintf(id->name, sizeof(id->name), "%s @ %s", drv->make_model, PRINTER_NAME);
+    }
+    for (int j = 0; j < slot; j++)
+        if (slot_live(j) && print_job_driver(j) == drv) {
+            strncat(id->resource, "-2", sizeof(id->resource) - strlen(id->resource) - 1);
+            strncat(id->name, " 2", sizeof(id->name) - strlen(id->name) - 1);
+            break;
+        }
+}
+
+// The model paths are reserved for the slots with a supported printer. A
+// slot without one (empty, unsupported, being torn down) keeps its last path,
+// so a queue held for it answers "not connected" rather than reaching another
+// printer, unless an attached printer holds that path now; then (and for
+// printer 1 before any printer) it gets a placeholder, /ipp/print<n>.
+static void make_identity(int slot, ident_t *id, const uint8_t mac[6])
+{
+    if (slot_live(slot)) {
+        model_identity(slot, id);
+    } else {
+        const ident_t *last = s_slots[slot].id_live;
+        bool have = false;
+        bool placeholder = last && !strncmp(last->resource, "/ipp/print", 10) && last->resource[10] >= '0' &&
+                           last->resource[10] <= '9';
+        if (last && !placeholder) {
+            *id = *last;
+            have = true;
+        } else if (slot == 0) {
+            model_identity(slot, id);   // printer 0 with no printer yet: the built-in model's queue
+            have = true;
+        }
+        for (int j = 0; j < s_nslots && have; j++) {
+            ident_t o;
+            if (j != slot && slot_live(j)) {
+                model_identity(j, &o);
+                if (!strcmp(o.resource, id->resource))
+                    have = false;       // that printer is attached elsewhere now
             }
+        }
+        if (!have) {
+            snprintf(id->resource, sizeof(id->resource), "/ipp/print%d", slot + 1);
+            snprintf(id->name, sizeof(id->name), "%s @ %s (%d)", print_job_driver(slot)->make_model, PRINTER_NAME,
+                     slot + 1);
         }
     }
     // the built-in model keeps the board's UUID of before; others hash their path
@@ -583,10 +622,11 @@ static void set_identity(slot_t *s, const printer_driver_t *drv)
 static void set_scan_identity(void)
 {
     int slot = usb_scanner_slot();
-    const printer_driver_t *drv = print_job_driver(slot >= 0 ? slot : 0);
+    s_scan_slot = slot >= 0 ? slot : 0;
+    const printer_driver_t *drv = print_job_driver(s_scan_slot);
     s_scan_drv = drv;
     s_scan_cfg.make_model = drv->make_model;
-    s_scan_cfg.uuid = s_slots[slot >= 0 ? slot : 0].cfg.uuid;
+    s_scan_cfg.uuid = s_slots[s_scan_slot].cfg.uuid;
 }
 
 void airprint_esp_driver_changed(void)
@@ -611,8 +651,9 @@ void airprint_esp_driver_changed(void)
             changed = true;
     }
     const printer_driver_t *scan_before = s_scan_drv;
+    int scan_slot_before = s_scan_slot;
     set_scan_identity();
-    if (s_scan_drv != scan_before)
+    if (s_scan_drv != scan_before || s_scan_slot != scan_slot_before)
         changed = true;
     if (changed) {
         mdns_service_remove_all();
@@ -633,6 +674,7 @@ static void slot_init(slot_t *s, int slot)
         .get_status = get_status,
         .job_open = job_open,
         .job_write = job_write,
+        .owns_scanner = owns_scanner_hook,
         .job_sync = job_sync,
         .job_close = job_close,
         .job_cancel = job_cancel,

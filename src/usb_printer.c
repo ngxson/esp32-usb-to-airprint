@@ -98,6 +98,7 @@ typedef struct {
     // job state
     volatile bool job_active;           // a print job or a scan holds the device
     volatile bool cancel;
+    volatile bool stalled;              // the printer took no data for OUT_STALL_LIMIT_MS: the job gave up
     volatile usb_transfer_status_t out_status;  // first failed OUT status in the job
     volatile usb_transfer_status_t out_failed;  // a failed OUT status not yet recovered (pipe halted)
     volatile TickType_t out_progress;   // when an OUT transfer last completed
@@ -845,6 +846,7 @@ esp_err_t usb_printer_job_begin(int slot)
         return ESP_ERR_INVALID_STATE;
     }
     p->cancel = false;
+    p->stalled = false;
     p->out_status = USB_TRANSFER_STATUS_COMPLETED;
     p->out_progress = xTaskGetTickCount();
     p->fill = NULL;
@@ -862,6 +864,8 @@ static esp_err_t job_check(printer_t *p)
         return ESP_ERR_INVALID_STATE;
     if (p->cancel)
         return ESP_ERR_INVALID_STATE;
+    if (p->stalled)
+        return ESP_ERR_TIMEOUT;
     if (p->out_status != USB_TRANSFER_STATUS_COMPLETED)
         return ESP_FAIL;
     return ESP_OK;
@@ -875,9 +879,11 @@ static bool log_stall(printer_t *p, TickType_t since)
 {
     uint32_t secs = (xTaskGetTickCount() - since) / configTICK_RATE_HZ;
     uint8_t st = 0;
-    TickType_t last = p->out_progress - since < 0x80000000u ? p->out_progress : since;
     bool waiting_ok = false;
     esp_err_t perr = usb_printer_port_status(p->slot, &st);
+    // sampled after the status request (up to 5 s): a transfer may have completed meanwhile
+    TickType_t progress = p->out_progress;
+    TickType_t last = progress - since < 0x80000000u ? progress : since;
     if (perr == ESP_OK)
         waiting_ok = (st & 0x20) || !(st & 0x08);       // paper empty, or the printer reports an error
     bool give_up = !waiting_ok && xTaskGetTickCount() - last > pdMS_TO_TICKS(OUT_STALL_LIMIT_MS);
@@ -905,8 +911,14 @@ static esp_err_t get_fill_buffer(printer_t *p)
         }
         if (xTaskGetTickCount() - last_log > pdMS_TO_TICKS(15000)) {
             last_log = xTaskGetTickCount();
-            if (log_stall(p, since))
+            if (log_stall(p, since)) {
+                if (xQueueReceive(p->out_free, &p->fill, 0) == pdTRUE) {   // freed during the status request
+                    p->fill->num_bytes = 0;
+                    break;
+                }
+                p->stalled = true;      // the job ends: its transfers are aborted
                 return ESP_ERR_TIMEOUT;
+            }
         }
     }
     return ESP_OK;
@@ -961,8 +973,10 @@ esp_err_t usb_printer_flush(int slot)
         vTaskDelay(pdMS_TO_TICKS(10));
         if (xTaskGetTickCount() - last_log > pdMS_TO_TICKS(15000)) {
             last_log = xTaskGetTickCount();
-            if (log_stall(p, since))
+            if (log_stall(p, since) && uxQueueMessagesWaiting(p->out_free) < OUT_XFER_COUNT) {
+                p->stalled = true;      // the job ends: its transfers are aborted
                 return ESP_ERR_TIMEOUT;
+            }
         }
     }
     return job_check(p);
@@ -988,11 +1002,11 @@ esp_err_t usb_printer_wait_response(int slot, const char *needle, uint32_t timeo
     return ESP_ERR_TIMEOUT;
 }
 
-void usb_printer_job_end(int slot)
+esp_err_t usb_printer_job_end(int slot)
 {
     printer_t *p = slot_of(slot);
     if (!p)
-        return;
+        return ESP_ERR_INVALID_STATE;
     // the job's last bytes (end of page, end of job) are still in the
     // transfer being filled, or in flight, unless the driver synced at the
     // end: send them and wait for them, so the job only ends once the
@@ -1001,17 +1015,20 @@ void usb_printer_job_end(int slot)
     if (((p->fill && p->fill->num_bytes) || atomic_load(&p->out_inflight) > 0) && job_check(p) == ESP_OK &&
         usb_printer_flush(slot) != ESP_OK)
         ESP_LOGW(TAG, "[%d] the end of the job did not reach the printer", slot);
+    // not everything reached the printer (a cancel is not a failure)
+    esp_err_t ret = !p->cancel && (p->stalled || p->out_status != USB_TRANSFER_STATUS_COMPLETED) ? ESP_FAIL : ESP_OK;
     if (p->fill) {
         usb_transfer_t *x = p->fill;
         p->fill = NULL;
         xQueueSend(p->out_free, &x, 0);
     }
-    // transfers still in flight after a cancel are reaped by abort_endpoint
-    if (p->cancel && atomic_load(&p->out_inflight) > 0 && !p->gone)
+    // transfers still in flight after a cancel or a stall are reaped by abort_endpoint
+    if ((p->cancel || p->stalled) && atomic_load(&p->out_inflight) > 0 && !p->gone)
         abort_endpoint(p, p->ep_out);
     if (p->out_failed != USB_TRANSFER_STATUS_COMPLETED)
         recover_out(p);
     p->job_active = false;
+    return ret;
 }
 
 void usb_printer_cancel(int slot)

@@ -30,6 +30,7 @@ typedef struct {
     int index;
     FILE *out;
     const char *unsupported;    // the attached device's name when it has no driver
+    const char *model;          // its make and model (the status screen)
 } host_printer_t;
 
 static host_printer_t s_prn[AIRPRINT_MAX_PRINTERS];
@@ -85,12 +86,13 @@ static int job_sync(void *ctx, const char *what)
     return 0;
 }
 
-static void job_close(void *ctx, bool ok)
+static int job_close(void *ctx, bool ok)
 {
     host_printer_t *hp = ctx;
     fclose(hp->out);
     hp->out = NULL;
     fprintf(stderr, "host: printer %d: job closed (%s)\n", hp->index, ok ? "ok" : "printer error");
+    return 0;
 }
 
 static void identify(void *ctx)
@@ -109,6 +111,12 @@ static int scan_open(void *ctx)
     return 0;
 }
 
+// the scanner is printer 0's (scan_open)
+static bool owns_scanner(void *ctx)
+{
+    return ((host_printer_t *)ctx)->index == 0;
+}
+
 static void scan_close(void *ctx)
 {
     fprintf(stderr, "host: scanner closed (%d protocol violations%s%s)\n", s_scanner.errors,
@@ -123,7 +131,24 @@ static void send_oled(airprint_http_t *h)
     st.name = "airprint-host";
     st.wifi_configured = true;
     strcpy(st.ip, "127.0.0.1");
-    st.started = airprint_get_activity(0, &st.print) == 0;
+    // as the board (src/oled.c): the printer printing, else the one that just
+    // printed, else printer 0; with two printers, the list for the idle screen
+    int nprn = airprint_printer_count(), shown = -1;
+    airprint_activity_t a;
+    for (int i = 0; i < nprn && shown < 0; i++)
+        if (airprint_get_activity(i, &a) == 0 && a.job.id && a.job.ended_ago < 0)
+            shown = i;
+    for (int i = 0; i < nprn && shown < 0; i++)
+        if (airprint_get_activity(i, &a) == 0 && a.job.id && a.job.ended_ago < 60)
+            shown = i;
+    st.started = airprint_get_activity(shown < 0 ? 0 : shown, &st.print) == 0;
+    for (int i = 0; nprn >= 2 && i < nprn && st.nprinters < OLED_MAX_PRINTERS; i++) {
+        oled_printer_t *p = &st.printers[st.nprinters++];
+        p->supported = !s_prn[i].unsupported;
+        snprintf(p->name, sizeof(p->name), "%s", s_prn[i].unsupported ? s_prn[i].unsupported : s_prn[i].model);
+        if (airprint_get_activity(i, &a) == 0)
+            p->status = a.status;
+    }
     scan_service_get_info(&st.scan);
     uint8_t fb[OLED_FB_SIZE];
     oled_ui_render(&st, fb);
@@ -171,6 +196,7 @@ int main(int argc, char **argv)
         .job_sync = job_sync,
         .job_close = job_close,
         .identify = identify,
+        .owns_scanner = owns_scanner,
         .http_handler = http_handler,
         .home_html = SCAN_HOME_HTML,
     };
@@ -190,6 +216,7 @@ int main(int argc, char **argv)
     if (strcmp(cfg.driver->id, "canon-mg2500"))    // another model: its own name
         cfg.make_model = cfg.driver->make_model;
     s_prn[0].index = 0;
+    s_prn[0].model = cfg.make_model;
     cfg.ctx = &s_prn[0];
     static airprint_config_t cfg2;
     if (second) {
@@ -208,6 +235,7 @@ int main(int argc, char **argv)
                 return 1;
             }
             cfg2.make_model = cfg2.driver->make_model;
+            s_prn[1].model = cfg2.make_model;
             static char name2[80];
             snprintf(name2, sizeof(name2), "%s (host test)", cfg2.driver->make_model);
             cfg2.name = name2;

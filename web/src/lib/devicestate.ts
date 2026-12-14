@@ -54,7 +54,7 @@ export interface PrinterState {
   resolutions: number[]; // last = default
   papers: Paper[]; // first = default
   margins: HmmMargins;
-  scanner: boolean; // the device has the pixma scanner
+  scanner: boolean; // the scanner in use is this printer's (its model has one, and it holds it)
 }
 
 export interface ScanState {
@@ -151,8 +151,14 @@ export function pickPrinter(list: PrinterState[], saved: string | null): Printer
   );
 }
 
+// the printer the scanner belongs to (the server marks it: the slot that
+// holds the scanner); scans and prints exclude each other on it only
+export function scannerOwner(list: PrinterState[]): PrinterState | null {
+  return list.find((p) => p.present && p.connected && p.supported && p.scanner) ?? null;
+}
+
 export function canScan(st: DeviceState): boolean {
-  return !!st.scan?.scanner && st.printers.some((p) => p.present && p.scanner);
+  return !!st.scan?.scanner && scannerOwner(st.printers) !== null;
 }
 
 // one line of status, as in the navigation
@@ -171,8 +177,9 @@ export function statusLine(p: PrinterState, scanning: boolean): string {
 export function summaryLine(list: PrinterState[], scanning: boolean): string {
   const v = visible(list);
   if (!v.length) return 'Unavailable';
-  if (v.length === 1) return statusLine(v[0], scanning);
-  const lines = v.map((p) => statusLine(p, scanning));
+  const owner = scannerOwner(list);
+  if (v.length === 1) return statusLine(v[0], scanning && v[0] === owner);
+  const lines = v.map((p) => statusLine(p, scanning && p === owner));
   if (lines.every((l) => l === 'Ready')) return `${v.length} printers ready`;
   return v.map((p, i) => `${p.name || p.device || 'Printer ' + (p.id + 1)}: ${lines[i]}`).join(' · ');
 }

@@ -79,6 +79,7 @@ typedef struct {
     volatile int line, height;  // progress of the page being printed (read without the lock)
     volatile bool cancel;
     int printer;                // index in s_prn
+    int pinned;                 // requests still answering with this entry: not reused
 } job_t;
 
 // one printer (IPP resource): its config, its job, its cached status
@@ -101,7 +102,8 @@ static const char *prn_resource(const prn_t *p)
     const char *r = p->cfg->resource;
     return r ? r : p->index ? "/ipp/print2" : "/ipp/print";
 }
-static int s_nprn;
+static int s_nprn_;          // printers published: s_prn[0 .. s_nprn - 1] are initialized
+#define s_nprn __atomic_load_n(&s_nprn_, __ATOMIC_ACQUIRE)
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static job_t s_jobs[MAX_JOBS];      // ring of recent jobs, all printers
 static int s_next_id = 1;
@@ -496,8 +498,8 @@ static void get_status(const prn_t *p, airprint_status_t *st)
 // printer-state from the job table and the printer
 static int printer_state(const prn_t *p, const airprint_status_t *st)
 {
-    if (!st->connected)
-        return 5;   // stopped
+    if (!st->connected || st->absent || st->unsupported)
+        return 5;   // stopped: jobs are refused
     return (p->active && p->active->state == JOB_PROCESSING) || st->busy ? 4 : 3;
 }
 
@@ -671,7 +673,7 @@ static void add_printer_attrs(ipp_out_t *o, const conn_t *c, const prn_t *p, con
     if (W("printer-info"))
         ipp_out_str(o, IPP_TAG_TEXT, "printer-info", cfg->name);
     if (W("printer-is-accepting-jobs"))
-        ipp_out_bool(o, "printer-is-accepting-jobs", st.connected);
+        ipp_out_bool(o, "printer-is-accepting-jobs", st.connected && !st.absent && !st.unsupported);
     if (W("printer-kind"))
         ipp_out_str(o, IPP_TAG_KEYWORD, "printer-kind", "document");
     if (W("printer-location"))
@@ -699,12 +701,17 @@ static void add_printer_attrs(ipp_out_t *o, const conn_t *c, const prn_t *p, con
         ipp_out_date(o, "printer-state-change-date-time", s_start);
     if (W("printer-state-change-time"))
         ipp_out_int(o, IPP_TAG_INTEGER, "printer-state-change-time", 0);
-    if (W("printer-state-message"))
-        ipp_out_str(o, IPP_TAG_TEXT, "printer-state-message",
-                    st.message[0] ? st.message : st.connected ? "Ready" : "Printer not connected");
+    if (W("printer-state-message")) {
+        const char *msg = st.message;
+        if (!msg[0])
+            msg = st.unsupported ? "Printer not supported" : st.connected && !st.absent ? "Ready" : "Printer not connected";
+        ipp_out_str(o, IPP_TAG_TEXT, "printer-state-message", msg);
+    }
     if (W("printer-state-reasons")) {
-        if (!st.connected) {
+        if (!st.connected || st.absent) {
             ipp_out_str(o, IPP_TAG_KEYWORD, "printer-state-reasons", "offline-report");
+        } else if (st.unsupported) {
+            ipp_out_str(o, IPP_TAG_KEYWORD, "printer-state-reasons", "other-error");
         } else if (st.nreasons == 0) {
             ipp_out_str(o, IPP_TAG_KEYWORD, "printer-state-reasons", "none");
         } else {
@@ -875,6 +882,28 @@ static job_t *job_find(int id)
     return NULL;
 }
 
+// A job of printer p: another printer's job id is not found there
+static job_t *job_find_on(const prn_t *p, int id)
+{
+    job_t *j = job_find(id);
+    return j && j->printer == p->index ? j : NULL;
+}
+
+// The ring's jobs, newest first (an entry stays until it is reused, so a
+// job still running is listed however many jobs came after it). s_lock held.
+static int jobs_newest_first(job_t *out[MAX_JOBS])
+{
+    int n = 0;
+    for (int i = 0; i < MAX_JOBS; i++)
+        if (s_jobs[i].id > 0) {
+            int k = n++;
+            for (; k > 0 && out[k - 1]->id < s_jobs[i].id; k--)
+                out[k] = out[k - 1];
+            out[k] = &s_jobs[i];
+        }
+    return n;
+}
+
 static bool job_done(const job_t *j)
 {
     return j->state >= JOB_CANCELED;
@@ -906,13 +935,13 @@ static void expire_pending(void)
 static job_t *job_create(prn_t *p, const ipp_request_t *req)
 {
     job_t *j = NULL;
-    for (int k = 0; k < MAX_JOBS && !j; k++) {
-        job_t *cand = &s_jobs[(s_next_id - 1 + k) % MAX_JOBS];
-        bool in_use = cand->id && (cand->state == JOB_PENDING || cand->state == JOB_PROCESSING);
+    for (int k = 0; k < MAX_JOBS; k++) {
+        job_t *cand = &s_jobs[k];
+        bool in_use = cand->id && (cand->state == JOB_PENDING || cand->state == JOB_PROCESSING || cand->pinned);
         for (int i = 0; i < s_nprn; i++)
             in_use |= s_prn[i].active == cand;
-        if (!in_use)
-            j = cand;
+        if (!in_use && (!j || cand->id < j->id))
+            j = cand;       // the oldest (an unused entry has id 0)
     }
     if (!j)
         return NULL;
@@ -940,6 +969,7 @@ typedef struct {
     void *drv_job;              // the driver's job, once the first page started
     int dpi;
     int err;                    // first failure, an IPP status
+    int stop;                   // a callback stopped the decoder (raster_decode then returns it, > 0)
 } pipe_t;
 
 static int pipe_write(void *ctx, const uint8_t *data, size_t len)
@@ -1017,6 +1047,23 @@ static int pipe_page_end(void *user, const raster_page_t *pg)
     return 0;
 }
 
+// raster_decode returns a callback's stop code as it is (> 0, like a page
+// count): remember it, so a driver failure is not taken for pages printed
+static int cb_page_begin(void *user, const raster_page_t *pg)
+{
+    return ((pipe_t *)user)->stop = pipe_page_begin(user, pg);
+}
+
+static int cb_line(void *user, int y, const uint8_t *px)
+{
+    return ((pipe_t *)user)->stop = pipe_line(user, y, px);
+}
+
+static int cb_page_end(void *user, const raster_page_t *pg)
+{
+    return ((pipe_t *)user)->stop = pipe_page_end(user, pg);
+}
+
 // Prints the document in the request body. Returns an IPP status.
 static int print_document(conn_t *c, job_t *j)
 {
@@ -1050,7 +1097,7 @@ static int print_document(conn_t *c, job_t *j)
     p->job = j;
     p->cfg = cfg;
     doc_reader_t rd = {c, j, 0};
-    raster_cb_t cb = {pipe_page_begin, pipe_line, pipe_page_end};
+    raster_cb_t cb = {cb_page_begin, cb_line, cb_page_end};
     int64_t t_start = now_us();
     int r = raster_decode(doc_read, &rd, &cb, p);
     if (p->drv_job && cfg->driver->job_stats) {
@@ -1066,21 +1113,25 @@ static int print_document(conn_t *c, job_t *j)
          (p->render_us - p->out_us) / 1e6, (t_total - rd.wait_us - p->render_us) / 1e6);
 
     bool canceled = j->cancel;
-    bool ok = r > 0 && !canceled;
+    bool ok = r > 0 && !canceled && !p->stop;
     bool link_ok = true;
     if (p->drv_job) {
         // the driver finishes the job whatever happened (cancel, bad data,
         // client gone): a partly printed sheet is ejected
-        if (!ok)
-            LOGW("job %d: ended early (%s), %u bytes received", j->id,
-                 canceled ? "canceled" : r == 0 ? "no page" : raster_strerror(r), (unsigned)j->bytes);
+        if (!ok) {
+            const char *why = canceled ? "canceled" : r == 0 ? "no page" : !p->stop ? raster_strerror(r)
+                              : p->err ? "unprintable page" : "printer error";
+            LOGW("job %d: ended early (%s), %u bytes received", j->id, why, (unsigned)j->bytes);
+        }
         link_ok = cfg->driver->job_end(p->drv_job) == 0;
         if (!link_ok)
             ok = false;
     }
     // ok = false makes the platform reset the printer
-    if (cfg->job_close)
-        cfg->job_close(cfg->ctx, link_ok);
+    if (cfg->job_close && cfg->job_close(cfg->ctx, link_ok) < 0 && !canceled) {
+        LOGW("job %d: the end of the job did not reach the printer", j->id);
+        ok = false;
+    }
     if (cfg->job_state)
         cfg->job_state(cfg->ctx, false);
 
@@ -1244,18 +1295,20 @@ static void handle_ipp(conn_t *c, prn_t *p)
                 break;
             }
             snprintf(j->format, sizeof(j->format), "%s", fmt[0] ? fmt : "application/octet-stream");
+            j->pinned++;    // until its attributes are in the response
             pthread_mutex_unlock(&s_lock);
             if (req->op == IPP_OP_PRINT_JOB)
                 status = print_document(c, j);
             pthread_mutex_lock(&s_lock);
             ipp_out_group(&body, IPP_TAG_JOB);
             add_job_attrs(&body, c, j, NULL);
+            j->pinned--;
             pthread_mutex_unlock(&s_lock);
             break;
 
         case IPP_OP_SEND_DOCUMENT:
             pthread_mutex_lock(&s_lock);
-            j = job_find(job_id);
+            j = job_find_on(p, job_id);
             if (!ipp_find(req, IPP_TAG_OPERATION, "last-document")) {
                 status = IPP_BAD_REQUEST;
                 message = "Missing last-document";
@@ -1270,6 +1323,8 @@ static void handle_ipp(conn_t *c, prn_t *p)
             } else if (fmt[0]) {
                 snprintf(j->format, sizeof(j->format), "%s", fmt);
             }
+            if (j)
+                j->pinned++;    // until its attributes are in the response
             pthread_mutex_unlock(&s_lock);
             if (status == IPP_OK)
                 status = print_document(c, j);
@@ -1277,13 +1332,14 @@ static void handle_ipp(conn_t *c, prn_t *p)
                 pthread_mutex_lock(&s_lock);
                 ipp_out_group(&body, IPP_TAG_JOB);
                 add_job_attrs(&body, c, j, NULL);
+                j->pinned--;
                 pthread_mutex_unlock(&s_lock);
             }
             break;
 
         case IPP_OP_CLOSE_JOB:
             pthread_mutex_lock(&s_lock);
-            j = job_find(job_id);
+            j = job_find_on(p, job_id);
             if (!j)
                 status = IPP_NOT_FOUND;
             else if (j->state == JOB_PENDING)
@@ -1294,7 +1350,7 @@ static void handle_ipp(conn_t *c, prn_t *p)
         case IPP_OP_CANCEL_JOB:
         case IPP_OP_CANCEL_MY_JOBS:
             pthread_mutex_lock(&s_lock);
-            j = req->op == IPP_OP_CANCEL_JOB ? job_find(job_id) : p->active;
+            j = req->op == IPP_OP_CANCEL_JOB ? job_find_on(p, job_id) : p->active;
             if (req->op == IPP_OP_CANCEL_JOB && !j) {
                 status = IPP_NOT_FOUND;
             } else if (j && job_done(j)) {
@@ -1312,7 +1368,7 @@ static void handle_ipp(conn_t *c, prn_t *p)
 
         case IPP_OP_GET_JOB_ATTRIBUTES:
             pthread_mutex_lock(&s_lock);
-            j = job_find(job_id);
+            j = job_find_on(p, job_id);
             if (!j) {
                 status = IPP_NOT_FOUND;
             } else {
@@ -1328,9 +1384,11 @@ static void handle_ipp(conn_t *c, prn_t *p)
             bool completed = !strcmp(which, "completed"), all = !strcmp(which, "all");
             bool minimal = f.idx < 0;   // RFC 8011: default is job-id + job-uri only
             pthread_mutex_lock(&s_lock);
-            for (int id = s_next_id - 1; id > 0 && id >= s_next_id - MAX_JOBS; id--) {
-                job_t *jj = job_find(id);
-                if (!jj || jj->printer != p->index || (!all && job_done(jj) != completed))
+            job_t *list[MAX_JOBS];
+            int nlist = jobs_newest_first(list);
+            for (int k = 0; k < nlist; k++) {
+                job_t *jj = list[k];
+                if (jj->printer != p->index || (!all && job_done(jj) != completed))
                     continue;
                 ipp_out_group(&body, IPP_TAG_JOB);
                 if (minimal) {
@@ -1433,11 +1491,11 @@ int airprint_get_activity(int printer, airprint_activity_t *a)
     expire_pending();
     a->state = printer_state(p, &a->status);
     const job_t *j = p->active;
-    for (int id = s_next_id - 1; !j && id > 0 && id >= s_next_id - MAX_JOBS; id--) {
-        const job_t *k = job_find(id);     // else this printer's last job
-        if (k && k->printer == printer)
-            j = k;
-    }
+    job_t *list[MAX_JOBS];
+    int nlist = jobs_newest_first(list);
+    for (int k = 0; !j && k < nlist; k++)
+        if (list[k]->printer == printer)     // else this printer's last job
+            j = list[k];
     if (j) {
         a->job.id = j->id;
         snprintf(a->job.name, sizeof(a->job.name), "%s", j->name[0] ? j->name : "Untitled");
@@ -1469,7 +1527,8 @@ static size_t printer_json(prn_t *pr, char *buf, size_t p, size_t n)
     STR(pr->cfg->name);
     PUT(",\"model\":");
     STR(pr->cfg->make_model);
-    PUT(",\"color\":%s,\"scanner\":%s,\"resolutions\":[", d->color ? "true" : "false", d->scanner ? "true" : "false");
+    bool scanner = d->scanner && (!pr->cfg->owns_scanner || pr->cfg->owns_scanner(pr->cfg->ctx));
+    PUT(",\"color\":%s,\"scanner\":%s,\"resolutions\":[", d->color ? "true" : "false", scanner ? "true" : "false");
     for (int i = 0; i < d->nresolutions; i++)
         PUT("%s%d", i ? "," : "", d->resolutions[i]);
     PUT("],\"papers\":[");
@@ -1503,9 +1562,19 @@ static size_t printer_json(prn_t *pr, char *buf, size_t p, size_t n)
     }
     PUT("],\"active\":%d,\"jobs\":[", pr->active ? pr->active->id : 0);
     int listed = 0;
-    for (int id = s_next_id - 1; id > 0 && id >= s_next_id - MAX_JOBS && listed < 6 && p + 300 < n; id--) {
-        const job_t *j = job_find(id);
-        if (!j || j->printer != pr->index)
+    job_t *list[MAX_JOBS];
+    int nlist = jobs_newest_first(list);
+    // the active job first (the web UI's progress and Cancel), then the most recent
+    if (pr->active)
+        for (int k = 0; k < nlist; k++)
+            if (list[k] == pr->active) {
+                memmove(&list[1], &list[0], k * sizeof(list[0]));
+                list[0] = pr->active;
+                break;
+            }
+    for (int k = 0; k < nlist && listed < 6 && p + 300 < n; k++) {
+        const job_t *j = list[k];
+        if (j->printer != pr->index)
             continue;
         PUT("%s{\"id\":%d,\"name\":", listed++ ? "," : "", j->id);
         STR(j->name[0] ? j->name : "Untitled");
@@ -1574,12 +1643,13 @@ static void handle_get(conn_t *c)
                       st.supply[i].level < 0 ? "unknown " : "", st.supply[i].level < 0 ? 0 : st.supply[i].level);
     n += snprintf(html + n, 4096 - n, "</table><h2>Recent jobs</h2><table>");
     pthread_mutex_lock(&s_lock);
-    for (int id = s_next_id - 1; id > 0 && id >= s_next_id - MAX_JOBS && n < 3800; id--) {
-        job_t *j = job_find(id);
-        if (j)
-            n += snprintf(html + n, 4096 - n, "<tr><td>#%d</td><td>%.40s</td><td>%.32s</td><td>%s</td><td>%d page(s)</td></tr>",
-                          j->id, j->name[0] ? j->name : "Untitled", s_prn[j->printer].cfg->name, job_reason(j),
-                          j->impressions);
+    job_t *list[MAX_JOBS];
+    int nlist = jobs_newest_first(list);
+    for (int k = 0; k < nlist && n < 3800; k++) {
+        job_t *j = list[k];
+        n += snprintf(html + n, 4096 - n, "<tr><td>#%d</td><td>%.40s</td><td>%.32s</td><td>%s</td><td>%d page(s)</td></tr>",
+                      j->id, j->name[0] ? j->name : "Untitled", s_prn[j->printer].cfg->name, job_reason(j),
+                      j->impressions);
     }
     pthread_mutex_unlock(&s_lock);
     n += snprintf(html + n, 4096 - n, "</table></body></html>");
@@ -1781,15 +1851,19 @@ static void *listen_thread(void *arg)
 
 int airprint_add_printer(const airprint_config_t *cfg)
 {
+    // the listeners may already run: the entry is complete before the
+    // count that makes it visible is published
     pthread_mutex_lock(&s_lock);
-    int i = s_nprn < AIRPRINT_MAX_PRINTERS ? s_nprn++ : -1;
+    int i = s_nprn_ < AIRPRINT_MAX_PRINTERS ? s_nprn_ : -1;
+    if (i >= 0) {
+        prn_t *p = &s_prn[i];
+        p->cfg = cfg;
+        p->index = i;
+        p->active = NULL;
+        pthread_mutex_init(&p->cache_lock, NULL);
+        __atomic_store_n(&s_nprn_, i + 1, __ATOMIC_RELEASE);
+    }
     pthread_mutex_unlock(&s_lock);
-    if (i < 0)
-        return -1;
-    prn_t *p = &s_prn[i];
-    p->cfg = cfg;
-    p->index = i;
-    pthread_mutex_init(&p->cache_lock, NULL);
     return i;
 }
 

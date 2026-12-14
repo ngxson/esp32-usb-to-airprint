@@ -7,7 +7,15 @@
   import Plus from '@lucide/svelte/icons/plus';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import Modal from './Modal.svelte';
-  import { currentPrinter, device, inkSummary, printablePrinters, selectPrinter, type Paper } from '../lib/device.svelte';
+  import {
+    currentPrinter,
+    device,
+    inkSummary,
+    printablePrinters,
+    scannerPrinter,
+    selectPrinter,
+    type Paper,
+  } from '../lib/device.svelte';
   import { fileSource, type StoredFile } from '../lib/files.svelte';
   import { marginsFromHmm, parseRanges, place, sheetFromHmm, type Fit, type Orientation } from '../lib/layout';
   import { renderJob, sendJob, type PrintOptions } from '../lib/print';
@@ -79,7 +87,7 @@
     if (!p?.connected) return 'No printer is connected to the printer box.';
     if (!p.supported) return `${p.device || 'This printer'} is not supported.`;
     if (p.state === 'processing') return 'The printer is busy with another job.';
-    if (p.scanner && device.scan?.state === 'scanning') return 'The printer is scanning.';
+    if (p.path === scannerPrinter()?.path && device.scan?.state === 'scanning') return 'The printer is scanning.';
     return '';
   });
 

@@ -90,12 +90,13 @@ static int job_write(void *ctx, const uint8_t *data, size_t len)
     return 0;
 }
 
-static void job_close(void *ctx, bool ok)
+static int job_close(void *ctx, bool ok)
 {
     // runs on the IPP connection thread: how much of its stack was used?
     ESP_LOGI(TAG, "QEMU_JOB bytes=%lu crc32=%08lx ok=%d stack_free_min=%u heap_min=%lu", (unsigned long)s_bytes,
              (unsigned long)s_crc, ok, (unsigned)uxTaskGetStackHighWaterMark(NULL),
              (unsigned long)esp_get_minimum_free_heap_size());
+    return 0;
 }
 
 // emulated scanner, as fast as it goes

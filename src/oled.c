@@ -162,10 +162,16 @@ static void gather(oled_state_t *st)
         wifi_get_ip(st->ip, sizeof(st->ip));
         st->rssi = wifi_rssi();
     }
-    // one screen, up to two printers: the one printing (or that just
-    // printed), else the first a driver takes, else the first attached
+    // one screen, up to two printers: the one printing, else the one that
+    // just printed, else the first a driver takes, else the first attached
     int slot = -1, n = airprint_printer_count(), n_printers = n;
     airprint_activity_t a;
+    for (int i = 0; i < n && slot < 0; i++)
+        if (airprint_get_activity(i, &a) == 0 && a.job.id && a.job.ended_ago < 0)
+            slot = i;
+    for (int i = 0; i < USB_PRINTER_SLOTS && slot < 0; i++)
+        if (usb_printer_job_active(i))  // the button's test page
+            slot = i;
     for (int i = 0; i < n && slot < 0; i++)
         if (airprint_get_activity(i, &a) == 0 && a.job.id && a.job.ended_ago < 60)
             slot = i;

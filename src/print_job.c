@@ -196,7 +196,10 @@ esp_err_t print_job_test_page(int slot, bool dry_run, int dpi, print_stats_t *st
     if (!dry_run) {
         if (err != ESP_OK && usb_printer_connected(slot))
             ESP_LOGW(TAG, "job aborted, resetting printer");
-        usb_printer_job_end(slot);
+        if (usb_printer_job_end(slot) != ESP_OK && err == ESP_OK) {
+            ESP_LOGW(TAG, "the end of the test page did not reach the printer");
+            err = ESP_FAIL;
+        }
         if (err != ESP_OK && usb_printer_connected(slot))
             usb_printer_soft_reset(slot);
     }

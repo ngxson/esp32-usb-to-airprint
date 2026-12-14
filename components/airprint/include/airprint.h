@@ -56,10 +56,11 @@ typedef struct {
     int (*job_open)(void *ctx);                 // claim the printer, 0 = ok
     int (*job_write)(void *ctx, const uint8_t *data, size_t len);  // < 0 aborts
     int (*job_sync)(void *ctx, const char *what);   // a driver's handshake point (e.g. "StartJob"): flush + wait
-    void (*job_close)(void *ctx, bool ok);
+    int (*job_close)(void *ctx, bool ok);       // < 0: the job's data did not all reach the printer
     void (*job_cancel)(void *ctx);              // asynchronous cancel of the running job
     void (*job_state)(void *ctx, bool printing);    // e.g. LED
     void (*identify)(void *ctx);                // Identify-Printer (blink LED)
+    bool (*owns_scanner)(void *ctx);            // the scanner in use is this printer's (default: when its model has one)
     // Extra HTTP resources (scanner, debug downloads). Called for GET/HEAD/
     // DELETE requests and for POSTs outside /ipp; path includes the query string.
     // Return true once a response was sent with the airprint_http_* calls

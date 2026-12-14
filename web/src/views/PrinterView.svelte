@@ -5,7 +5,7 @@
   import Lightbulb from '@lucide/svelte/icons/lightbulb';
   import CircleStop from '@lucide/svelte/icons/circle-stop';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
-  import { device, selectPrinter, visiblePrinters, type Job, type PrinterState, type Supply } from '../lib/device.svelte';
+  import { device, scannerPrinter, selectPrinter, visiblePrinters, type Job, type PrinterState, type Supply } from '../lib/device.svelte';
   import { DEFAULT_PATH, cancelJob, identifyPrinter, statusOk, statusText } from '../lib/ipp';
   import { addFile, formatSize, isSupported } from '../lib/files.svelte';
   import { openPrint, pickFiles, toast } from '../lib/ui.svelte';
@@ -24,7 +24,7 @@
     if (!p.connected) return { text: 'Not connected', tone: 'warn' };
     if (p.reasons.some((r) => r.endsWith('-error'))) return { text: p.message, tone: 'err' };
     if (p.state === 'processing') return { text: 'Printing', tone: 'busy' };
-    if (p.scanner && device.scan?.state === 'scanning') return { text: 'Scanning', tone: 'busy' };
+    if (p.path === scannerPrinter()?.path && device.scan?.state === 'scanning') return { text: 'Scanning', tone: 'busy' };
     return { text: 'Ready', tone: 'ok' };
   }
 
@@ -86,9 +86,10 @@
     (e.target as HTMLInputElement).value = '';
     if (!file) return;
     if (!isSupported(file.type, file.name)) return toast('Choose a PDF or an image', 'error');
+    const dest = target; // another printer's upload may start while this one is stored
     try {
       const f = await addFile({ name: file.name, blob: file, source: 'upload' });
-      selectPrinter(target);
+      selectPrinter(dest);
       openPrint(f);
     } catch (err) {
       toast(`Cannot open ${file.name}: ${(err as Error).message}`, 'error');
@@ -143,6 +144,11 @@
         </div>
         {#if !p.supported}
           <p class="muted">{p.device || 'This printer'}: not supported. Nothing can be printed on it.</p>
+          {#if p === shown[0]}
+            <div class="actions row wrap">
+              <button class="btn ghost" onclick={() => identify(p)} disabled={!device.online}><Lightbulb size={17} /> Identify</button>
+            </div>
+          {/if}
         {:else}
           <p class="muted">
             {p.model}{p.color ? '' : ' · black and white'}{p.connected && p.message && p.message !== st.text ? ` · ${p.message}` : ''}

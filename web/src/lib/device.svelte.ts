@@ -3,6 +3,7 @@
 
 import {
   canScan,
+  scannerOwner,
   parseState,
   pickPrinter,
   printable,
@@ -40,7 +41,7 @@ export const printablePrinters = () => device.printers.filter(printable);
 // the print dialog's printer: the chosen one, else the first ready one
 export const currentPrinter = () => pickPrinter(device.printers, device.chosen);
 // the one with the scanner (scans and prints exclude each other on it)
-export const scannerPrinter = () => device.printers.find((p) => p.present && p.scanner) ?? null;
+export const scannerPrinter = () => scannerOwner(device.printers);
 
 // a scanner is attached and belongs to a known printer
 export const scanAvailable = () => canScan(device);

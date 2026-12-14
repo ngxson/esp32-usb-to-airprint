@@ -35,6 +35,7 @@ host/*.raw
 # downloaded / built Gutenprint reference
 tools/gutenprint_ref/build/
 tools/brlaser_ref/build/
+tools/hplip_ref/build/
 
 __pycache__/
 *.pyc

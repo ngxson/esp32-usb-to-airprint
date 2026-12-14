@@ -11,11 +11,41 @@
 
 static FILE *page;
 static int bpl;
+static bool short_read;     // a page had fewer rows than its header says
 
 static bool next_line(std::vector<uint8_t> &buf)
 {
-    return fread(buf.data(), 1, buf.size(), page) == buf.size();
+    if (fread(buf.data(), 1, buf.size(), page) == buf.size())
+        return true;
+    short_read = true;
+    return false;
 }
+
+// A PBM header number, after whitespace and # comments
+static bool pbm_number(FILE *f, int *v)
+{
+    int c;
+    while ((c = fgetc(f)) != EOF) {
+        if (c == '#')
+            while ((c = fgetc(f)) != EOF && c != '\n')
+                ;
+        else if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+            break;
+    }
+    if (c == EOF || c < '0' || c > '9')
+        return false;
+    *v = 0;
+    for (; c >= '0' && c <= '9'; c = fgetc(f))
+        *v = *v * 10 + (c - '0');
+    return c != EOF;    // the one whitespace byte before the raster is consumed
+}
+
+// "P4", width, height (comments allowed); the raster follows
+static bool pbm_header(FILE *f, int *w, int *h)
+{
+    return fgetc(f) == 'P' && fgetc(f) == '4' && pbm_number(f, w) && pbm_number(f, h) && *w > 0 && *h > 0;
+}
+
 
 int main(int argc, char **argv)
 {
@@ -37,12 +67,13 @@ int main(int argc, char **argv)
         for (int i = 4; i < argc; i++) {
             int w, h;
             page = fopen(argv[i], "rb");
-            if (!page || fscanf(page, "P4 %d %d", &w, &h) != 2 || fgetc(page) == EOF)
+            if (!page || !pbm_header(page, &w, &h))
                 return 1;
             bpl = (w + 7) / 8;
             j.encode_page(p, h, bpl, next_line);
             fclose(page);
         }
     }
-    return fclose(out) != 0;   // a buffered write that failed: the stream is truncated
+    // a buffered write that failed: the stream is truncated
+    return fclose(out) != 0 || short_read;
 }

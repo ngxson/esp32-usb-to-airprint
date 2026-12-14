@@ -131,13 +131,38 @@ static int cmd_encode(bjl_model_id_t model, bjl_mode_id_t mode, bjl_paper_id_t p
 // --- self tests ------------------------------------------------------------
 
 // a P4 PBM: width, height and the 1-bit rows (MSB first, 1 = black)
+// A PBM header number, after whitespace and # comments
+static bool pbm_number(FILE *f, int *v)
+{
+    int c;
+    while ((c = fgetc(f)) != EOF) {
+        if (c == '#')
+            while ((c = fgetc(f)) != EOF && c != '\n')
+                ;
+        else if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+            break;
+    }
+    if (c == EOF || c < '0' || c > '9')
+        return false;
+    *v = 0;
+    for (; c >= '0' && c <= '9'; c = fgetc(f))
+        *v = *v * 10 + (c - '0');
+    return c != EOF;    // the one whitespace byte before the raster is consumed
+}
+
+// "P4", width, height (comments allowed); the raster follows
+static bool pbm_header(FILE *f, int *w, int *h)
+{
+    return fgetc(f) == 'P' && fgetc(f) == '4' && pbm_number(f, w) && pbm_number(f, h) && *w > 0 && *h > 0;
+}
+
 static uint8_t *read_pbm(const char *path, int *w, int *h)
 {
     FILE *f = fopen(path, "rb");
     if (!f)
         return NULL;
     uint8_t *bits = NULL;
-    if (fscanf(f, "P4 %d %d", w, h) == 2 && fgetc(f) != EOF && *w > 0 && *h > 0) {
+    if (pbm_header(f, w, h)) {
         size_t n = (size_t)((*w + 7) / 8) * *h;
         bits = malloc(n);
         if (bits && fread(bits, 1, n, f) != n) {

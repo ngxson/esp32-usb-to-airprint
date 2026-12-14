@@ -89,10 +89,11 @@ static int job_sync(void *ctx, const char *what)
 static int job_close(void *ctx, bool ok)
 {
     host_printer_t *hp = ctx;
-    fclose(hp->out);
+    int r = fclose(hp->out);    // a buffered write that failed: the job did not all reach the "printer"
     hp->out = NULL;
-    fprintf(stderr, "host: printer %d: job closed (%s)\n", hp->index, ok ? "ok" : "printer error");
-    return 0;
+    fprintf(stderr, "host: printer %d: job closed (%s%s)\n", hp->index, ok ? "ok" : "printer error",
+            r ? ", output write failed" : "");
+    return r ? -1 : 0;
 }
 
 static void identify(void *ctx)

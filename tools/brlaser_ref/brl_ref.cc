@@ -21,6 +21,8 @@ static bool next_line(std::vector<uint8_t> &buf)
     return false;
 }
 
+#define PBM_MAX 1000000    // pixels per side
+
 // A PBM header number, after whitespace and # comments
 static bool pbm_number(FILE *f, int *v)
 {
@@ -29,14 +31,19 @@ static bool pbm_number(FILE *f, int *v)
         if (c == '#')
             while ((c = fgetc(f)) != EOF && c != '\n')
                 ;
-        else if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+        else if (c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != '\v' && c != '\f')   // PBM whitespace
             break;
     }
     if (c == EOF || c < '0' || c > '9')
         return false;
     *v = 0;
-    for (; c >= '0' && c <= '9'; c = fgetc(f))
+    for (; c >= '0' && c <= '9'; c = fgetc(f)) {
+        if (*v > PBM_MAX / 10)
+            return false;       // no page is that large; also keeps the row size arithmetic in range
         *v = *v * 10 + (c - '0');
+    }
+    if (*v > PBM_MAX)
+        return false;
     return c != EOF;    // the one whitespace byte before the raster is consumed
 }
 
@@ -74,6 +81,9 @@ int main(int argc, char **argv)
             fclose(page);
         }
     }
-    // a buffered write that failed: the stream is truncated
-    return fclose(out) != 0 || short_read;
+    // a buffered write that failed: the stream is truncated (brlaser's own
+    // fflush result is lost: the error flag keeps it)
+    bool write_error = ferror(out) != 0;
+    bool close_error = fclose(out) != 0;
+    return write_error || close_error || short_read;
 }

@@ -131,6 +131,8 @@ static int cmd_encode(bjl_model_id_t model, bjl_mode_id_t mode, bjl_paper_id_t p
 // --- self tests ------------------------------------------------------------
 
 // a P4 PBM: width, height and the 1-bit rows (MSB first, 1 = black)
+#define PBM_MAX 1000000    // pixels per side
+
 // A PBM header number, after whitespace and # comments
 static bool pbm_number(FILE *f, int *v)
 {
@@ -139,14 +141,19 @@ static bool pbm_number(FILE *f, int *v)
         if (c == '#')
             while ((c = fgetc(f)) != EOF && c != '\n')
                 ;
-        else if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+        else if (c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != '\v' && c != '\f')   // PBM whitespace
             break;
     }
     if (c == EOF || c < '0' || c > '9')
         return false;
     *v = 0;
-    for (; c >= '0' && c <= '9'; c = fgetc(f))
+    for (; c >= '0' && c <= '9'; c = fgetc(f)) {
+        if (*v > PBM_MAX / 10)
+            return false;       // no page is that large; also keeps the row size arithmetic in range
         *v = *v * 10 + (c - '0');
+    }
+    if (*v > PBM_MAX)
+        return false;
     return c != EOF;    // the one whitespace byte before the raster is consumed
 }
 
@@ -185,6 +192,8 @@ static int cmd_hbp(int dpi, const char *paper, const char *out_path, int npages,
         uint8_t *bits = read_pbm(pages[p], &w, &h);
         if (!bits) {
             fprintf(stderr, "cannot read %s\n", pages[p]);
+            hbp_job_free(&job);
+            fclose(f);
             return 1;
         }
         int bpl = (w + 7) / 8;

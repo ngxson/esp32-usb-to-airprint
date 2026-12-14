@@ -42,7 +42,7 @@ Turns any USB-only printers into a wireless printer and scanner. An ESP32-S3 boa
 - 🟢 Validated on real printer
 - 🟡 Expected to work, not tested on real hardware yet.
 
-The firmware recognises the printer when it is plugged in. Two printers can be attached at once through a powered USB hub (the `supermini` build has hub support on; for the `esp32s3` build set `CONFIG_USB_HOST_HUBS_SUPPORTED=y` in `sdkconfig.defaults` and delete `sdkconfig.esp32s3`, which PlatformIO regenerates from the defaults, or turn it on with `pio run -e esp32s3 -t menuconfig`): each gets its own AirPrint queue (the second is announced as "<model> @ <printer name>"), and the web page lets you pick one when printing. A printer the firmware does not know is shown as "not supported" and is not printed to. Other printers? Please open an issue or a PR.
+The firmware recognises the printer when it is plugged in. Two printers can be attached at once through a powered USB hub (the `supermini` build has hub support on; for the `esp32s3` build set `CONFIG_USB_HOST_HUBS_SUPPORTED=y` in `sdkconfig.defaults` and delete `sdkconfig.esp32s3`, which PlatformIO regenerates from the defaults, or turn it on with `pio run -e esp32s3 -t menuconfig`): each gets its own AirPrint queue (the second is announced as "<model> @ <printer name>"), and the web page lets you pick one when printing. Not every pair fits: the ESP32-S3 has 8 USB host channels, and the hub plus a Canon with its scanner (an MG2500) take all of them, so such a printer cannot share the hub with a second one (the channel budget is in AGENTS.md). A printer the firmware does not know is shown as "not supported" and is not printed to. Other printers? Please open an issue or a PR.
 
 ## What you need
 

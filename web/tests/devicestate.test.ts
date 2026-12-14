@@ -128,8 +128,9 @@ test('only a printer without a driver, or nothing', () => {
   assert.equal(summaryLine(none.printers, false), 'Unavailable');
   assert.equal(canScan(none), false);
   assert.deepEqual(parseState({ scan } as never).printers, []);
-  // a scanner flag alone (no present printer with the pixma scanner) is not enough
-  assert.equal(canScan(parseState({ printers: [brother], scan } as never)), false);
+  // the server's flag decides (MODE=dev scans the emulated scanner whatever the printer)
+  assert.equal(canScan(parseState({ printers: [brother], scan } as never)), true);
+  assert.equal(canScan(parseState({ printers: [brother], scan: { ...scan, scanner: false } } as never)), false);
 });
 
 test('missing fields get the MG2500 defaults', () => {

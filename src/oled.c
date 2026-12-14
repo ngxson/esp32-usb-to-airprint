@@ -183,11 +183,13 @@ static void gather(oled_state_t *st)
     for (int i = 0; i < USB_PRINTER_SLOTS && slot < 0; i++)
         if (usb_printer_connected(i))
             slot = i;
-    if (slot < 0 || (n > 0 && slot >= n))
+    if (slot < 0)
         slot = 0;
     st->unknown_printer = print_job_unknown_printer(slot);
-    st->started = airprint_get_activity(slot, &st->print) == 0;
-    if (!st->started) {
+    // a slot AirPrint has no printer for (MODE=dev has printer 0 only): its USB state
+    bool have = slot < n && airprint_get_activity(slot, &st->print) == 0;
+    st->started = have || n > 0;
+    if (!have) {
         // no WiFi: the button's test page still works
         st->print.status.connected = usb_printer_connected(slot);
         st->print.status.busy = usb_printer_job_active(slot);

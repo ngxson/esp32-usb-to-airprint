@@ -649,20 +649,27 @@ static void abort_endpoint(printer_t *p, uint8_t ep)
 // After a failed OUT transfer ESP-IDF leaves the pipe halted and refuses
 // every later transfer: clear it (and the printer's side after a STALL), or
 // the printer stays unusable until it is unplugged.
-static void recover_out(printer_t *p)
+// Returns false while the printer's side is still halted (CLEAR_FEATURE
+// failed, e.g. EP0 busy): the error stays pending and is retried.
+static bool recover_out(printer_t *p)
 {
     usb_transfer_status_t st = p->out_failed;
-    p->out_failed = USB_TRANSFER_STATUS_COMPLETED;
-    if (p->gone || !p->dev || !p->ep_out)
-        return;
+    if (p->gone || !p->dev || !p->ep_out) {
+        p->out_failed = USB_TRANSFER_STATUS_COMPLETED;
+        return true;
+    }
     ESP_LOGW(TAG, "[%d] clearing the OUT endpoint after status %d", p->slot, st);
     abort_endpoint(p, p->ep_out);
     if (st == USB_TRANSFER_STATUS_STALL) {
         uint8_t req = USB_BM_REQUEST_TYPE_DIR_OUT | USB_BM_REQUEST_TYPE_TYPE_STANDARD | USB_BM_REQUEST_TYPE_RECIP_ENDPOINT;
         if (ctrl_request(p, req, USB_B_REQUEST_CLEAR_FEATURE, 0 /* ENDPOINT_HALT */, p->ep_out, 0, NULL, NULL) !=
-            ESP_OK)
+            ESP_OK) {
             ESP_LOGW(TAG, "[%d] CLEAR_FEATURE(ENDPOINT_HALT) failed", p->slot);
+            return false;
+        }
     }
+    p->out_failed = USB_TRANSFER_STATUS_COMPLETED;
+    return true;
 }
 
 static void client_event_cb(const usb_host_client_event_msg_t *msg, void *arg)
@@ -836,8 +843,10 @@ esp_err_t usb_printer_job_begin(int slot)
         return ESP_ERR_INVALID_STATE;
     if (!claim_device(p))
         return ESP_ERR_INVALID_STATE;
-    if (p->out_failed != USB_TRANSFER_STATUS_COMPLETED)
-        recover_out(p);         // the previous job's error left the pipe halted
+    if (p->out_failed != USB_TRANSFER_STATUS_COMPLETED && !recover_out(p)) {
+        p->job_active = false;  // the previous job's error left the pipe halted, still not cleared
+        return ESP_ERR_INVALID_STATE;
+    }
     // transfers cancelled by a previous job may still be returning
     for (int i = 0; i < 100 && uxQueueMessagesWaiting(p->out_free) < OUT_XFER_COUNT; i++)
         vTaskDelay(pdMS_TO_TICKS(10));
@@ -1015,8 +1024,10 @@ esp_err_t usb_printer_job_end(int slot)
     if (((p->fill && p->fill->num_bytes) || atomic_load(&p->out_inflight) > 0) && job_check(p) == ESP_OK &&
         usb_printer_flush(slot) != ESP_OK)
         ESP_LOGW(TAG, "[%d] the end of the job did not reach the printer", slot);
-    // not everything reached the printer (a cancel is not a failure)
-    esp_err_t ret = !p->cancel && (p->stalled || p->out_status != USB_TRANSFER_STATUS_COMPLETED) ? ESP_FAIL : ESP_OK;
+    // not everything reached the printer: a disconnect, a stall, a failed
+    // transfer (a cancel is the user's: not a failure)
+    esp_err_t ret = p->gone || !p->connected ||
+                    (!p->cancel && (p->stalled || p->out_status != USB_TRANSFER_STATUS_COMPLETED)) ? ESP_FAIL : ESP_OK;
     if (p->fill) {
         usb_transfer_t *x = p->fill;
         p->fill = NULL;

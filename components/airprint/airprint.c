@@ -1137,6 +1137,7 @@ static int print_document(conn_t *c, job_t *j)
 
     int status = IPP_OK;
     pthread_mutex_lock(&s_lock);
+    canceled |= j->cancel;      // a Cancel-Job during the end of the job (its last bytes may not be sent)
     if (canceled) {
         job_finish(j, JOB_CANCELED);
     } else if (ok) {

@@ -118,6 +118,13 @@ static bool owns_scanner(void *ctx)
     return ((host_printer_t *)ctx)->index == 0;
 }
 
+// the emulated scanner stands for printer 0's: there is one when its model has one
+static const printer_driver_t *s_drv0;
+static bool scan_available(void *ctx)
+{
+    return s_drv0 && s_drv0->scanner;
+}
+
 static void scan_close(void *ctx)
 {
     fprintf(stderr, "host: scanner closed (%d protocol violations%s%s)\n", s_scanner.errors,
@@ -249,8 +256,9 @@ int main(int argc, char **argv)
     if (fake_scanner_init(&s_scanner, kbps * 1024) != 0)
         return 1;
     sbuf_init(malloc(buf_kb * 1024), buf_kb * 1024);
-    static scan_config_t scfg = {.open = scan_open, .close = scan_close, .make_model = "Canon MG2500 series",
-                                 .uuid = "a4d1e9b2-0b6f-4c3e-9d2a-5e8f7c6b1a00"};
+    static scan_config_t scfg = {.open = scan_open, .close = scan_close, .available = scan_available,
+                                 .make_model = "Canon MG2500 series", .uuid = "a4d1e9b2-0b6f-4c3e-9d2a-5e8f7c6b1a00"};
+    s_drv0 = cfg.driver;
     scfg.io = fake_scanner_io(&s_scanner);
     scan_service_init(&scfg);
     fprintf(stderr, "host: scanner emulated at %u KB/s, %u KB buffer\n", kbps, (unsigned)buf_kb);

@@ -157,8 +157,10 @@ export function scannerOwner(list: PrinterState[]): PrinterState | null {
   return list.find((p) => p.present && p.connected && p.supported && p.scanner) ?? null;
 }
 
+// the server says whether a scanner is there (MODE=dev: the emulated one,
+// whatever the printer); scannerOwner is only for print / scan conflicts
 export function canScan(st: DeviceState): boolean {
-  return !!st.scan?.scanner && scannerOwner(st.printers) !== null;
+  return !!st.scan?.scanner;
 }
 
 // one line of status, as in the navigation

@@ -6,21 +6,58 @@ export type Fit = 'fit' | 'fill' | 'actual';
 export type Orientation = 'auto' | 'portrait' | 'landscape';
 export type Rotation = 0 | 90 | 180 | 270; // clockwise
 
-export const PAPERS: Record<PaperId, { name: string; w: number; h: number; wIn: number; hIn: number }> = {
+export const PAPERS: Record<PaperId, Sheet> = {
   a4: { name: 'A4', w: (210 / 25.4) * 72, h: (297 / 25.4) * 72, wIn: 210 / 25.4, hIn: 297 / 25.4 },
   letter: { name: 'Letter', w: 612, h: 792, wIn: 8.5, hIn: 11 },
 };
 
-// what the MG2500 cannot print (canon_bjl: 10/10/9/15 pt)
-export const MARGINS = { left: 10, right: 10, top: 9, bottom: 15 };
+// a sheet: size in points and inches
+export interface Sheet {
+  name: string;
+  w: number;
+  h: number;
+  wIn: number;
+  hIn: number;
+}
+
+// unprintable borders in points
+export interface Margins {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+// what the MG2500 cannot print (canon_bjl: 10/10/9/15 pt); the default
+export const MARGINS: Margins = { left: 10, right: 10, top: 9, bottom: 15 };
+
+const HMM_PER_IN = 2540; // 1/100 mm
+
+// a printer's paper from the live state (1/100 mm)
+export function sheetFromHmm(p: { name: string; w: number; h: number }): Sheet {
+  const wIn = p.w / HMM_PER_IN;
+  const hIn = p.h / HMM_PER_IN;
+  return { name: p.name, w: wIn * 72, h: hIn * 72, wIn, hIn };
+}
+
+// a printer's margins from the live state (1/100 mm); none: the MG2500's
+export function marginsFromHmm(m: { l: number; r: number; t: number; b: number } | null | undefined): Margins {
+  if (!m) return MARGINS;
+  const pt = (v: number) => (v / HMM_PER_IN) * 72;
+  return { left: pt(m.l), right: pt(m.r), top: pt(m.t), bottom: pt(m.b) };
+}
+
+function sheetOf(paper: PaperId | Sheet): Sheet {
+  return typeof paper === 'string' ? PAPERS[paper] : paper;
+}
 
 // ID-1 cards (bank cards, most ID cards)
 export const CARD_MM = { w: 85.6, h: 53.98 };
 export const MM = 72 / 25.4;
 
 // The raster size the server expects (canon_bjl: A4 4961 x 7016 at 600 dpi).
-export function paperPixels(paper: PaperId, dpi: number): { w: number; h: number } {
-  const p = PAPERS[paper];
+export function paperPixels(paper: PaperId | Sheet, dpi: number): { w: number; h: number } {
+  const p = sheetOf(paper);
   return { w: Math.round(p.wIn * dpi), h: Math.round(p.hIn * dpi) };
 }
 
@@ -46,22 +83,24 @@ export function rotatedSize(w: number, h: number, rot: Rotation): [number, numbe
 export function place(
   w: number,
   h: number,
-  paper: PaperId,
+  paper: PaperId | Sheet,
   fit: Fit,
   orientation: Orientation,
+  margins: Margins = MARGINS,
 ): Placement {
-  const P = PAPERS[paper];
+  const P = sheetOf(paper);
+  const M = margins;
   const landscape = orientation === 'landscape' || (orientation === 'auto' && w > h * 1.02);
   // landscape: turned a quarter counter-clockwise, as PostScript does
   const rot: Rotation = landscape ? 270 : 0;
   const [rw, rh] = rotatedSize(w, h, rot);
-  const aw = P.w - MARGINS.left - MARGINS.right;
-  const ah = P.h - MARGINS.top - MARGINS.bottom;
+  const aw = P.w - M.left - M.right;
+  const ah = P.h - M.top - M.bottom;
   let scale: number, x: number, y: number;
   if (fit === 'fit') {
     scale = Math.min(aw / rw, ah / rh);
-    x = MARGINS.left + (aw - rw * scale) / 2;
-    y = MARGINS.top + (ah - rh * scale) / 2;
+    x = M.left + (aw - rw * scale) / 2;
+    y = M.top + (ah - rh * scale) / 2;
   } else if (fit === 'fill') {
     scale = Math.max(P.w / rw, P.h / rh);
     x = (P.w - rw * scale) / 2;

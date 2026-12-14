@@ -9,8 +9,11 @@
 #include "esp_heap_caps.h"
 // hot loops run from internal RAM (no flash cache misses)
 #define AP_HOT IRAM_ATTR
-// per-line working buffers: internal RAM (PSRAM is several times slower here)
-#define AP_MALLOC_FAST(n) heap_caps_malloc((n), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+// per-line working buffers: internal RAM (PSRAM is several times slower here),
+// PSRAM when internal RAM is short (two printers at once on a small board):
+// slower, never a failed job
+#define AP_MALLOC_FAST(n)                                                                                     \
+    heap_caps_malloc_prefer((n), 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 // sequentially written buffers: PSRAM when available
 #define AP_MALLOC_BULK(n) heap_caps_malloc_prefer((n), 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT)
 #else

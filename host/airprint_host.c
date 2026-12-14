@@ -4,6 +4,10 @@
 // scanner. SIGUSR1 presses the device's button (a kept scan).
 //
 //   ./airprint_host [port]          (default 8631)
+//   PRINTER_DRIVER=canon-mg2500     the printer's driver; two comma-separated ids
+//                                   make two printers (the second at /ipp/print2);
+//                                   "unsupported:<name>" as the second is an attached
+//                                   device without a driver
 //   FAKE_SCANNER_KBPS=800           emulated USB rate (0: no delays)
 //   SCAN_BUF_KB=7680                size of the shared buffer (the ESP32's PSRAM)
 #include <signal.h>
@@ -21,12 +25,28 @@
 #include "shared_buf.h"
 #include "webui.h"
 
-static FILE *s_out;
+// one emulated printer
+typedef struct {
+    int index;
+    FILE *out;
+    const char *unsupported;    // the attached device's name when it has no driver
+} host_printer_t;
+
+static host_printer_t s_prn[AIRPRINT_MAX_PRINTERS];
 static int s_job;
 
 static void get_status(void *ctx, airprint_status_t *st)
 {
+    host_printer_t *hp = ctx;
     st->connected = true;
+    if (hp->unsupported) {
+        st->unsupported = true;
+        snprintf(st->device, sizeof(st->device), "%s", hp->unsupported);
+        snprintf(st->message, sizeof(st->message), "Printer not supported");
+        return;
+    }
+    if (hp->index > 0)
+        return;     // the second printer: no ink report (a laser)
     st->nsupplies = 2;
     st->supply[0].name = "Black";
     st->supply[0].color = "#000000";
@@ -39,13 +59,14 @@ static void get_status(void *ctx, airprint_status_t *st)
 
 static int job_open(void *ctx)
 {
-    if (scan_service_active())
+    host_printer_t *hp = ctx;
+    if (scan_service_active() && hp->index == 0)
         return -1;      // the device is scanning
     char path[64];
-    snprintf(path, sizeof(path), "out/job-%d.prn", ++s_job);
-    s_out = fopen(path, "wb");
-    fprintf(stderr, "host: job output -> %s\n", path);
-    return s_out ? 0 : -1;
+    snprintf(path, sizeof(path), "out/job-%d.prn", __atomic_add_fetch(&s_job, 1, __ATOMIC_SEQ_CST));
+    hp->out = fopen(path, "wb");
+    fprintf(stderr, "host: printer %d: job output -> %s\n", hp->index, path);
+    return hp->out ? 0 : -1;
 }
 
 static int s_slow_us;    // AIRPRINT_HOST_SLOW_US: delay per write, emulates a slow printer
@@ -54,7 +75,8 @@ static int job_write(void *ctx, const uint8_t *data, size_t len)
 {
     if (s_slow_us)
         usleep(s_slow_us);
-    return fwrite(data, 1, len, s_out) == len ? 0 : -1;
+    host_printer_t *hp = ctx;
+    return fwrite(data, 1, len, hp->out) == len ? 0 : -1;
 }
 
 static int job_sync(void *ctx, const char *what)
@@ -65,9 +87,10 @@ static int job_sync(void *ctx, const char *what)
 
 static void job_close(void *ctx, bool ok)
 {
-    fclose(s_out);
-    s_out = NULL;
-    fprintf(stderr, "host: job closed (%s)\n", ok ? "ok" : "printer error");
+    host_printer_t *hp = ctx;
+    fclose(hp->out);
+    hp->out = NULL;
+    fprintf(stderr, "host: printer %d: job closed (%s)\n", hp->index, ok ? "ok" : "printer error");
 }
 
 static void identify(void *ctx)
@@ -80,8 +103,8 @@ static fake_scanner_t s_scanner;
 
 static int scan_open(void *ctx)
 {
-    if (s_out)
-        return -1;      // printing
+    if (s_prn[0].out)
+        return -1;      // printing (the scanner belongs to printer 0)
     fprintf(stderr, "host: scanner opened\n");
     return 0;
 }
@@ -100,7 +123,7 @@ static void send_oled(airprint_http_t *h)
     st.name = "airprint-host";
     st.wifi_configured = true;
     strcpy(st.ip, "127.0.0.1");
-    st.started = airprint_get_activity(&st.print) == 0;
+    st.started = airprint_get_activity(0, &st.print) == 0;
     scan_service_get_info(&st.scan);
     uint8_t fb[OLED_FB_SIZE];
     oled_ui_render(&st, fb);
@@ -153,11 +176,42 @@ int main(int argc, char **argv)
     };
     if (argc > 1)
         cfg.port = atoi(argv[1]);
-    // PRINTER_DRIVER=<id> picks another driver (components/printers/printers.c)
-    cfg.driver = printer_driver_find(getenv("PRINTER_DRIVER") ? getenv("PRINTER_DRIVER") : "canon-mg2500");
+    // PRINTER_DRIVER=<id>[,<id>] picks the drivers (components/printers/printers.c)
+    char ids[128];
+    snprintf(ids, sizeof(ids), "%s", getenv("PRINTER_DRIVER") ? getenv("PRINTER_DRIVER") : "canon-mg2500");
+    char *second = strchr(ids, ',');
+    if (second)
+        *second++ = 0;
+    cfg.driver = printer_driver_find(ids);
     if (!cfg.driver) {
-        fprintf(stderr, "unknown PRINTER_DRIVER\n");
+        fprintf(stderr, "unknown PRINTER_DRIVER %s\n", ids);
         return 1;
+    }
+    if (strcmp(cfg.driver->id, "canon-mg2500"))    // another model: its own name
+        cfg.make_model = cfg.driver->make_model;
+    s_prn[0].index = 0;
+    cfg.ctx = &s_prn[0];
+    static airprint_config_t cfg2;
+    if (second) {
+        cfg2 = cfg;
+        cfg2.resource = "/ipp/print2";
+        cfg2.uuid = "a4d1e9b2-0b6f-4c3e-9d2a-5e8f7c6b1a01";
+        s_prn[1].index = 1;
+        cfg2.ctx = &s_prn[1];
+        if (!strncmp(second, "unsupported:", 12)) {
+            s_prn[1].unsupported = second + 12;
+            cfg2.name = "Second printer (host test)";
+        } else {
+            cfg2.driver = printer_driver_find(second);
+            if (!cfg2.driver) {
+                fprintf(stderr, "unknown PRINTER_DRIVER %s\n", second);
+                return 1;
+            }
+            cfg2.make_model = cfg2.driver->make_model;
+            static char name2[80];
+            snprintf(name2, sizeof(name2), "%s (host test)", cfg2.driver->make_model);
+            cfg2.name = name2;
+        }
     }
     if (getenv("AIRPRINT_HOST_SLOW_US"))
         s_slow_us = atoi(getenv("AIRPRINT_HOST_SLOW_US"));
@@ -171,9 +225,9 @@ int main(int argc, char **argv)
     scfg.io = fake_scanner_io(&s_scanner);
     scan_service_init(&scfg);
     fprintf(stderr, "host: scanner emulated at %u KB/s, %u KB buffer\n", kbps, (unsigned)buf_kb);
-    events_add_source("printer", airprint_status_json, NULL);
+    events_add_source("printers", airprint_printers_json, NULL);
     events_add_source("scan", scan_service_status_json, NULL);
-    if (airprint_start(&cfg) != 0 || events_start() != 0)
+    if (airprint_start(&cfg) != 0 || (second && airprint_add_printer(&cfg2) != 1) || events_start() != 0)
         return 1;
     signal(SIGUSR1, on_usr1);
     for (;;) {

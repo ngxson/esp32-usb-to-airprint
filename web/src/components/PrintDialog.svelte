@@ -7,18 +7,9 @@
   import Plus from '@lucide/svelte/icons/plus';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import Modal from './Modal.svelte';
-  import { device, inkSummary } from '../lib/device.svelte';
+  import { currentPrinter, device, inkSummary, printablePrinters, selectPrinter, type Paper } from '../lib/device.svelte';
   import { fileSource, type StoredFile } from '../lib/files.svelte';
-  import {
-    defaultPaper,
-    MARGINS,
-    PAPERS,
-    parseRanges,
-    place,
-    type Fit,
-    type Orientation,
-    type PaperId,
-  } from '../lib/layout';
+  import { marginsFromHmm, parseRanges, place, sheetFromHmm, type Fit, type Orientation } from '../lib/layout';
   import { renderJob, sendJob, type PrintOptions } from '../lib/print';
   import { whiteCanvas, type Source } from '../lib/source';
   import { toast } from '../lib/ui.svelte';
@@ -37,13 +28,15 @@
   let loadError = $state('');
   let copies = $state(1);
   let range = $state('');
-  let paper = $state<PaperId>(saved.paper || defaultPaper());
+  // the paper by name, lower case ('a4', 'letter': as saved before there were
+  // other printers); one the printer does not have falls back to its first
+  let paperName = $state<string>(saved.paper || 'a4');
   let orientation = $state<Orientation>('auto');
   // a scan prints at its real size (a copy); anything else fits the page
   // svelte-ignore state_referenced_locally
   let fit = $state<Fit>(file.source === 'scan' && file.dpi ? 'actual' : 'fit'); // a scan: a 1:1 copy
-  let gray = $state<boolean>(saved.gray ?? false);
-  let dpi = $state<300 | 600>(saved.dpi || 600);
+  let wantGray = $state<boolean>(saved.gray ?? false);
+  let wantDpi = $state<number>(saved.dpi || 600);
   let pageIdx = $state(0);
   let previewEl: HTMLDivElement;
 
@@ -62,18 +55,37 @@
 
   const count = $derived(src?.pages.length ?? file.pages ?? 1);
   const selected = $derived(parseRanges(range, count));
-  const p = $derived(device.printer);
+  // the printer: the one chosen last (or on the Printer page), else a ready one
+  const p = $derived(currentPrinter());
+  const choices = $derived(printablePrinters());
+  // every snapshot is a new object: go through strings so that the preview
+  // is only redrawn when the paper or the margins really change
+  const papersKey = $derived(JSON.stringify(p?.papers ?? []));
+  const papers = $derived((JSON.parse(papersKey) as Paper[]).map(sheetFromHmm));
+  const sheet = $derived(
+    papers.find((s) => s.name.toLowerCase() === paperName) ?? papers[0] ?? sheetFromHmm({ name: 'A4', w: 21000, h: 29700 }),
+  );
+  const marginsKey = $derived(JSON.stringify(p?.margins ?? null));
+  const margins = $derived(marginsFromHmm(JSON.parse(marginsKey)));
+  const resKey = $derived((p?.resolutions ?? []).join(','));
+  const resolutions = $derived(resKey ? resKey.split(',').map(Number).sort((a, b) => b - a) : [600, 300]);
+  const dpi = $derived(
+    resolutions.includes(wantDpi) ? wantDpi : (p?.resolutions[p.resolutions.length - 1] ?? resolutions[0]),
+  );
+  const color = $derived(p?.color ?? true);
+  const gray = $derived(wantGray || !color); // a black-only printer gets gray pages
   const blocker = $derived.by(() => {
     if (!device.online) return 'The printer box is not reachable.';
     if (!p?.connected) return 'No printer is connected to the printer box.';
+    if (!p.supported) return `${p.device || 'This printer'} is not supported.`;
     if (p.state === 'processing') return 'The printer is busy with another job.';
-    if (device.scan?.state === 'scanning') return 'The printer is scanning.';
+    if (p.scanner && device.scan?.state === 'scanning') return 'The printer is scanning.';
     return '';
   });
 
   $effect(() => {
     try {
-      localStorage.setItem('printSettings.v2', JSON.stringify({ paper, gray, dpi }));
+      localStorage.setItem('printSettings.v2', JSON.stringify({ paper: paperName, gray: wantGray, dpi: wantDpi }));
     } catch {
       /* private mode */
     }
@@ -87,14 +99,14 @@
   let previewToken = 0;
   $effect(() => {
     const s = src;
-    const opts = { paper, fit, orientation, pageIdx, gray };
+    const opts = { paper: sheet, margins, fit, orientation, pageIdx, gray };
     if (!s || !previewEl) return;
     const token = ++previewToken;
-    const P = PAPERS[opts.paper];
+    const P = opts.paper;
     const box = previewEl.getBoundingClientRect();
     const scale = Math.min((box.width || 300) / P.w, (box.height || 420) / P.h) * Math.min(2, devicePixelRatio || 1);
     const ps = s.pages[opts.pageIdx];
-    const pl = place(ps.w, ps.h, opts.paper, opts.fit, opts.orientation);
+    const pl = place(ps.w, ps.h, opts.paper, opts.fit, opts.orientation, opts.margins);
     const c = whiteCanvas(P.w * scale, P.h * scale);
     s.draw(c, opts.pageIdx, pl.rot, pl.scale * scale, pl.x * scale, pl.y * scale).then(() => {
       if (token !== previewToken) return;
@@ -111,8 +123,9 @@
   });
 
   async function print() {
-    if (!src || !selected?.length) return;
-    const o: PrintOptions = { paper, fit, orientation, pages: selected, copies, gray, dpi };
+    if (!src || !selected?.length || !p) return;
+    const o: PrintOptions = { paper: sheet, margins, fit, orientation, pages: selected, copies, gray, dpi };
+    const path = p.path;
     abort = new AbortController();
     const signal = abort.signal;
     const sheets = selected.length * copies;
@@ -134,6 +147,7 @@
       await sendJob(
         doc,
         name,
+        path,
         (f) => {
           frac = f;
           if (f >= 1) {
@@ -169,15 +183,16 @@
   });
 
   const marginStyle = $derived.by(() => {
-    const P = PAPERS[paper];
-    return `left:${(MARGINS.left / P.w) * 100}%;right:${(MARGINS.right / P.w) * 100}%;top:${(MARGINS.top / P.h) * 100}%;bottom:${(MARGINS.bottom / P.h) * 100}%`;
+    const P = sheet;
+    const M = margins;
+    return `left:${(M.left / P.w) * 100}%;right:${(M.right / P.w) * 100}%;top:${(M.top / P.h) * 100}%;bottom:${(M.bottom / P.h) * 100}%`;
   });
 </script>
 
 <Modal title="Print {file.name}" onclose={close} wide>
   <div class="layout">
     <div class="left">
-      <div class="preview" bind:this={previewEl} style:aspect-ratio={`${PAPERS[paper].w} / ${PAPERS[paper].h}`}>
+      <div class="preview" bind:this={previewEl} style:aspect-ratio={`${sheet.w} / ${sheet.h}`}>
         <div class="margins" style={marginStyle}></div>
         {#if !src && !loadError}<div class="loading"><LoaderCircle class="spin" /></div>{/if}
         {#if loadError}<div class="loading err">{loadError}</div>{/if}
@@ -208,6 +223,16 @@
         </div>
       {/if}
       <fieldset disabled={phase !== 'setup'}>
+        {#if choices.length > 1}
+          <div class="field">
+            <span class="label">Printer</span>
+            <div class="seg">
+              {#each choices as c (c.id)}
+                <button class:on={p?.id === c.id} onclick={() => selectPrinter(c.path)}>{c.name || c.model}</button>
+              {/each}
+            </div>
+          </div>
+        {/if}
         <div class="field">
           <span class="label">Copies</span>
           <div class="stepper">
@@ -226,8 +251,9 @@
         <div class="field">
           <span class="label">Paper</span>
           <div class="seg">
-            <button class:on={paper === 'a4'} onclick={() => (paper = 'a4')}>A4</button>
-            <button class:on={paper === 'letter'} onclick={() => (paper = 'letter')}>Letter</button>
+            {#each papers as s (s.name)}
+              <button class:on={sheet.name === s.name} onclick={() => (paperName = s.name.toLowerCase())}>{s.name}</button>
+            {/each}
           </div>
         </div>
         <div class="field">
@@ -246,21 +272,26 @@
             <button class:on={orientation === 'landscape'} onclick={() => (orientation = 'landscape')}>Landscape</button>
           </div>
         </div>
-        <div class="field">
-          <span class="label">Color</span>
-          <div class="seg">
-            <button class:on={!gray} onclick={() => (gray = false)}>Color</button>
-            <button class:on={gray} onclick={() => (gray = true)}>Black &amp; white</button>
+        {#if color}
+          <div class="field">
+            <span class="label">Color</span>
+            <div class="seg">
+              <button class:on={!gray} onclick={() => (wantGray = false)}>Color</button>
+              <button class:on={gray} onclick={() => (wantGray = true)}>Black &amp; white</button>
+            </div>
           </div>
-        </div>
-        <div class="field">
-          <span class="label">Quality</span>
-          <div class="seg">
-            <button class:on={dpi === 600} onclick={() => (dpi = 600)}>Standard · 600 dpi</button>
-            <button class:on={dpi === 300} onclick={() => (dpi = 300)}>Fast · 300 dpi</button>
+        {/if}
+        {#if resolutions.length > 1}
+          <div class="field">
+            <span class="label">Quality</span>
+            <div class="seg">
+              {#each resolutions as r, i (r)}
+                <button class:on={dpi === r} onclick={() => (wantDpi = r)}>{i ? 'Fast' : 'Standard'} · {r} dpi</button>
+              {/each}
+            </div>
+            <span class="small muted">{resolutions[resolutions.length - 1]} dpi sends less data: quicker for photos.</span>
           </div>
-          <span class="small muted">300 dpi sends a quarter of the data: quicker for photos.</span>
-        </div>
+        {/if}
       </fieldset>
     </div>
   </div>
@@ -270,7 +301,7 @@
       {#if blocker}
         <span class="err">{blocker}</span>
       {:else}
-        <span class="muted">{p?.name} · {inkSummary(p)}</span>
+        <span class="muted">{p?.name}{p?.color === false ? ' · black and white' : ''}{inkSummary(p) ? ` · ${inkSummary(p)}` : ''}</span>
       {/if}
     </div>
     <button class="btn" onclick={close}>{phase === 'setup' ? 'Cancel' : 'Hide'}</button>

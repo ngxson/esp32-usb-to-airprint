@@ -29,7 +29,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HTTP_PORT = int(os.environ.get("REMOTE_HTTP_PORT", 8080))     # other ports: tests through QEMU
 LOG_PORT = int(os.environ.get("REMOTE_LOG_PORT", 2323))
-BUILD = os.path.join(ROOT, ".pio", "build", "esp32s3")
+BUILD = os.path.join(ROOT, ".pio", "build", os.environ.get("REMOTE_ENV", "esp32s3"))   # REMOTE_ENV=supermini
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import gen_symbols  # noqa: E402
 

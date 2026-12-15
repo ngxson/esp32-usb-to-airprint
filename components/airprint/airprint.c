@@ -1127,7 +1127,8 @@ static int print_document(conn_t *c, job_t *j)
         if (!link_ok)
             ok = false;
     }
-    // ok = false makes the platform reset the printer
+    // link_ok = false (the driver could not finish the stream) makes the
+    // platform reset the printer; a cleanly ended stream needs no reset
     if (cfg->job_close && cfg->job_close(cfg->ctx, link_ok) < 0 && !canceled) {
         LOGW("job %d: the end of the job did not reach the printer", j->id);
         ok = false;

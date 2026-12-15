@@ -507,6 +507,8 @@ static bool slot_visible(int slot)
 // a service could not be added (out of memory): the next refresh
 // (airprint_esp_driver_changed) announces everything again
 static bool s_mdns_incomplete;
+static esp_timer_handle_t s_mdns_retry;
+static uint32_t s_mdns_retry_ms;
 
 // The services of every visible printer, and the scanner with the printer it belongs to
 static esp_err_t announce(const char *hostname)
@@ -530,7 +532,23 @@ static esp_err_t announce(const char *hostname)
     if (scanner_owner && announce_scanner(scanner_owner, hostname) != ESP_OK)
         incomplete = true;
     s_mdns_incomplete = incomplete;
+    if (incomplete && s_mdns_retry) {
+        // no USB event may come: retry on a timer, 5 s doubling up to 5 min
+        uint32_t ms = s_mdns_retry_ms ? s_mdns_retry_ms * 2 : 5000;
+        s_mdns_retry_ms = ms > 300000 ? 300000 : ms;
+        esp_timer_stop(s_mdns_retry);
+        esp_timer_start_once(s_mdns_retry, s_mdns_retry_ms * 1000ULL);
+        ESP_LOGW(TAG, "mDNS incomplete, retrying in %lu s", (unsigned long)(s_mdns_retry_ms / 1000));
+    } else if (!incomplete) {
+        s_mdns_retry_ms = 0;
+    }
     return err;
+}
+
+static void mdns_retry_cb(void *arg)
+{
+    (void)arg;
+    airprint_esp_driver_changed();      // announces again while s_mdns_incomplete
 }
 
 static esp_err_t start_mdns(const char *hostname)
@@ -580,6 +598,12 @@ static void model_identity(int slot, ident_t *id)
     }
 }
 
+// /ipp/print<n>: the path of a slot that holds no model's queue
+static bool is_placeholder(const char *resource)
+{
+    return !strncmp(resource, "/ipp/print", 10) && resource[10] >= '0' && resource[10] <= '9';
+}
+
 // The model paths are reserved for the slots with a supported printer. A
 // slot without one (empty, unsupported, being torn down) keeps its last path,
 // so a queue held for it answers "not connected" rather than reaching another
@@ -592,8 +616,7 @@ static void make_identity(int slot, ident_t *id, const uint8_t mac[6])
     } else {
         const ident_t *last = s_slots[slot].id_live;
         bool have = false;
-        bool placeholder = last && !strncmp(last->resource, "/ipp/print", 10) && last->resource[10] >= '0' &&
-                           last->resource[10] <= '9';
+        bool placeholder = last && is_placeholder(last->resource);
         if (last && !placeholder) {
             *id = *last;
             have = true;
@@ -679,21 +702,25 @@ void airprint_esp_driver_changed(void)
     bool changed = false;
     for (int i = 0; i < s_nslots; i++) {
         slot_t *s = &s_slots[i];
+        if (update_identity(s)) {
+            ESP_LOGI(TAG, "[%d] printer is \"%s\" at %s", i, s->cfg.name, s->cfg.resource);
+            changed = true;
+        }
+        // a slot without a supported printer that keeps its last queue keeps
+        // that queue's model too (an unknown printer is refused, not described)
         const printer_driver_t *drv = print_job_driver(i);
+        if (!slot_live(i) && !is_placeholder(s->cfg.resource) && s->cfg.driver)
+            drv = s->cfg.driver;
         if (s->cfg.driver && drv != s->cfg.driver) {
             ESP_LOGI(TAG, "[%d] printer model changed: %s -> %s", i, s->cfg.driver->make_model, drv->make_model);
             set_identity(s, drv);
-            changed = true;
-        }
-        if (update_identity(s)) {
-            ESP_LOGI(TAG, "[%d] printer is \"%s\" at %s", i, s->cfg.name, s->cfg.resource);
             changed = true;
         }
         if (slot_visible(i) != s->announced)
             changed = true;
     }
     if (s_mdns_incomplete)
-        changed = true;     // retry what failed
+        changed = true;     // retry what failed (also from the retry timer)
     const printer_driver_t *scan_before = s_scan_drv;
     int scan_slot_before = s_scan_slot;
     set_scan_identity();
@@ -784,6 +811,8 @@ esp_err_t airprint_esp_start(const char *hostname, void (*on_job_state)(bool pri
     }
     if (events_start() != 0)
         return ESP_FAIL;
+    const esp_timer_create_args_t rargs = {.callback = mdns_retry_cb, .name = "mdns_retry"};
+    esp_timer_create(&rargs, &s_mdns_retry);
     esp_err_t err = start_mdns(hostname);
     // from now on a printer of another model changes what is announced; one
     // plugged in while this started is caught up here

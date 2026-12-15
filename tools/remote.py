@@ -298,7 +298,11 @@ def find_elf(sha, given):
             return found[0]
         for d in builds():
             binfile = os.path.join(d, "firmware.bin")
-            if os.path.exists(binfile) and image_elf_sha(binfile).startswith(sha[:16]):
+            try:
+                same = image_elf_sha(binfile).startswith(sha[:16])
+            except (OSError, SystemExit):
+                continue        # missing or not an image (an interrupted build): not this one
+            if same:
                 return os.path.join(d, "firmware.elf")
     return None
 

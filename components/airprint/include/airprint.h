@@ -15,6 +15,7 @@ extern "C" {
 #define AIRPRINT_PDL "application/octet-stream,image/urf,image/pwg-raster"
 
 #define AIRPRINT_MAX_SUPPLIES 4
+#define AIRPRINT_MAX_PRINTERS 2     // IPP resources /ipp/print, /ipp/print2
 
 typedef struct airprint_http airprint_http_t;   // one HTTP request/response
 struct printer_driver;                          // printer_driver.h
@@ -32,6 +33,9 @@ typedef struct {
         int level;              // 0..100, -2 unknown, -3 some remaining
     } supply[AIRPRINT_MAX_SUPPLIES];
     int nsupplies;
+    bool absent;                // no printer model for this queue (an empty slot): hidden, refuses jobs
+    bool unsupported;           // a device is attached but no driver knows it: refuses jobs
+    char device[64];            // the attached device's USB maker + product, "" if none
 } airprint_status_t;
 
 typedef struct {
@@ -39,9 +43,12 @@ typedef struct {
     const char *make_model;     // "Canon MG2500 series"
     const char *uuid;           // "8d2f0c1e-...." (without urn:uuid:)
     const char *device_id;      // IEEE 1284 ID advertised to clients
+    const char *resource;       // IPP path: NULL = "/ipp/print" (printer 0), "/ipp/print2" (printer 1)
+    // server settings: only printer 0's (the config given to airprint_start) count
     int port;                   // 631
     int web_port;               // the same server on a second port for browsers (80), 0 = none
     // the printer model: capabilities and its raster -> printer data conversion
+    // (may change while running: read for every request)
     const struct printer_driver *driver;
 
     // platform hooks; all optional except job_write
@@ -49,10 +56,11 @@ typedef struct {
     int (*job_open)(void *ctx);                 // claim the printer, 0 = ok
     int (*job_write)(void *ctx, const uint8_t *data, size_t len);  // < 0 aborts
     int (*job_sync)(void *ctx, const char *what);   // a driver's handshake point (e.g. "StartJob"): flush + wait
-    void (*job_close)(void *ctx, bool ok);
+    int (*job_close)(void *ctx, bool ok);       // < 0: the job's data did not all reach the printer
     void (*job_cancel)(void *ctx);              // asynchronous cancel of the running job
     void (*job_state)(void *ctx, bool printing);    // e.g. LED
     void (*identify)(void *ctx);                // Identify-Printer (blink LED)
+    bool (*owns_scanner)(void *ctx);            // the scanner in use is this printer's (default: when its model has one)
     // Extra HTTP resources (scanner, debug downloads). Called for GET/HEAD/
     // DELETE requests and for POSTs outside /ipp; path includes the query string.
     // Return true once a response was sent with the airprint_http_* calls
@@ -62,8 +70,13 @@ typedef struct {
     void *ctx;
 } airprint_config_t;
 
-// Starts the listener thread. The config must stay valid.
+// Starts the listener thread; cfg is printer 0 and holds the server settings.
+// The config must stay valid.
 int airprint_start(const airprint_config_t *cfg);
+// Another printer (its own IPP resource, job and status), after
+// airprint_start. Returns its index, or -1 when AIRPRINT_MAX_PRINTERS are there.
+int airprint_add_printer(const airprint_config_t *cfg);
+int airprint_printer_count(void);
 
 // --- responses from http_handler
 // A complete response; extra_headers are full "Name: value\r\n" lines or NULL.
@@ -85,8 +98,11 @@ int airprint_http_stream_end(airprint_http_t *h);
 // server neither reads from nor closes it any more; the caller closes it.
 int airprint_http_detach(airprint_http_t *h);
 
-// events.h source: the printer, its status and the recent jobs as JSON.
-int airprint_status_json(void *ctx, char *buf, size_t n);
+// events.h source ("printers"): a JSON array with one object per printer:
+// id, path, present, supported, device, name, model, color, scanner,
+// resolutions, papers [{name, pwg, w, h}], margins {l, r, t, b} (1/100 mm),
+// connected, state, message, reasons, supplies, active, jobs.
+int airprint_printers_json(void *ctx, char *buf, size_t n);
 
 // The same for the device's own display: the printer status (refreshed at
 // most every 2 s, as for the JSON) and the running job, else the last one.
@@ -102,8 +118,8 @@ typedef struct {
         long ended_ago;         // seconds since the job ended, -1 while it runs
     } job;
 } airprint_activity_t;
-// -1 before airprint_start.
-int airprint_get_activity(airprint_activity_t *a);
+// -1 for a printer that is not there (or before airprint_start).
+int airprint_get_activity(int printer, airprint_activity_t *a);
 
 #ifdef __cplusplus
 }

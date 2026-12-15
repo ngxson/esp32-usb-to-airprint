@@ -10,7 +10,7 @@
   import CropEditor from './CropEditor.svelte';
   import ItemThumb from './ItemThumb.svelte';
   import { detectContent, fitAspect } from '../lib/autocrop';
-  import { device } from '../lib/device.svelte';
+  import { device, scanAvailable } from '../lib/device.svelte';
   import { CARD_MM } from '../lib/layout';
   import { renderRef, refSize, updateItem, work, type Item, type PageRef } from '../lib/process.svelte';
   import { startKept, whenSaved } from '../lib/scan.svelte';
@@ -105,7 +105,7 @@
               <button
                 class="btn primary"
                 onclick={() => scan(side)}
-                disabled={!!scanning || !device.scan?.scanner || device.scan?.state === 'scanning'}
+                disabled={!!scanning || !scanAvailable() || device.scan?.state === 'scanning'}
                 ><ScanLine size={17} /> Scan {side}</button
               >
               <button class="btn" onclick={() => fromFiles(side)} disabled={!!scanning}><FolderOpen size={17} /> From Files</button>

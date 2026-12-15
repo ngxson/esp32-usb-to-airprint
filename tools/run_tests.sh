@@ -2,6 +2,8 @@
 # Everything that can be verified without hardware.
 #   tools/run_tests.sh               host unit tests + test page decode
 #   GUTENPRINT=1 tools/run_tests.sh  + byte-for-byte comparison with Gutenprint
+#   BRLASER=1 tools/run_tests.sh     + the Brother encoder byte-for-byte against brlaser
+#   HPLIP=1 tools/run_tests.sh       + the HP encoder byte-for-byte against hpcups
 #   QEMU_XTENSA=... tools/run_tests.sh  + firmware dry run on emulated ESP32-S3
 #   AIRPRINT=1 tools/run_tests.sh    + AirPrint server on this Mac: IPP conformance
 #                                      (ipptool) and printing URF / PWG documents
@@ -74,6 +76,29 @@ if [ -n "${GUTENPRINT:-}" ]; then
         python3 tools/compare_gutenprint.py $R/$m/ref300_letter.prn 300 --paper letter --model $m
         python3 tools/compare_gutenprint.py $R/$m/ref300_2pages.prn 300 --model $m
     done
+fi
+
+echo "== Brother HL-2140 test page (decoded preview in $OUT/brother600.png)"
+for dpi in 300 600; do
+    host/bjl_host driver brother-hl2140 $dpi $OUT/brother$dpi.prn
+    python3 tools/hbp_decode.py $OUT/brother$dpi.prn --png $OUT/brother$dpi.png --scale 8 | grep page
+done
+
+if [ -n "${BRLASER:-}" ]; then
+    echo "== comparison with brlaser's encoder (Brother)"
+    [ -x tools/brlaser_ref/build/brl_ref ] || tools/brlaser_ref/build_ref.sh
+    python3 tools/compare_brlaser.py
+fi
+
+echo "== HP Deskjet 2540 test page (decoded preview in $OUT/hp600.png)"
+for dpi in 300 600; do
+    host/bjl_host driver hp-deskjet2540 $dpi $OUT/hp$dpi.prn
+    python3 tools/pcl3gui_decode.py $OUT/hp$dpi.prn --png $OUT/hp$dpi.png --scale 8 | grep page
+done
+if [ -n "${HPLIP:-}" ]; then
+    echo "== comparison with HPLIP's hpcups encoder (HP)"
+    [ -x tools/hplip_ref/build/hp_ref ] || tools/hplip_ref/build_ref.sh
+    python3 tools/compare_hplip.py
 fi
 
 if [ -n "${AIRPRINT:-}" ]; then

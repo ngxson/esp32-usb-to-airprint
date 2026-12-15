@@ -503,7 +503,9 @@ static uint8_t *read_ppm(const char *path, int *w, int *h)
         return NULL;
     uint8_t *rgb = NULL;
     int max;
-    if (fscanf(f, "P6 %d %d %d", w, h, &max) == 3 && max == 255 && fgetc(f) != EOF && *w > 0 && *h > 0) {
+    // the PBM header reader: comments anywhere, one separator before the rows
+    if (fgetc(f) == 'P' && fgetc(f) == '6' && pbm_number(f, w) && pbm_number(f, h) && pbm_number(f, &max) &&
+        max == 255 && *w > 0 && *h > 0) {
         size_t n = (size_t)*w * 3 * *h;
         rgb = malloc(n);
         if (rgb && fread(rgb, 1, n, f) != n) {

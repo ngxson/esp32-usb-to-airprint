@@ -274,6 +274,45 @@ static bool recent(long ended_ago)
     return ended_ago >= 0 && ended_ago < OLED_RESULT_S;
 }
 
+// one printer's state in a word or two
+static const char *printer_word(const oled_printer_t *p)
+{
+    const airprint_status_t *s = &p->status;
+    if (!p->supported)
+        return "Unsupported";
+    if (has_reason(s, "media-jam-error"))
+        return "Paper jam";
+    if (has_reason(s, "cover-open-error"))
+        return "Cover open";
+    if (has_reason(s, "media-empty-error"))
+        return "No paper";
+    if (has_reason(s, "marker-supply-empty-error"))
+        return "No ink";
+    if (s->busy)
+        return "Printing";
+    if (has_reason(s, "marker-supply-low-warning"))
+        return "Ink low";
+    return "Ready";
+}
+
+// idle with two printers: one line each, the first problem as the headline
+static void render_printers(uint8_t *fb, const oled_state_t *st)
+{
+    const char *head = NULL;
+    for (int i = 0; i < st->nprinters && !head; i++)
+        if (st->printers[i].supported)
+            head = problem(&st->printers[i].status);
+    headline(fb, head ? head : "READY");
+    for (int i = 0; i < st->nprinters && i < 2; i++) {
+        const oled_printer_t *p = &st->printers[i];
+        const char *w = printer_word(p);
+        int y = i ? Y_LINE2 : Y_LINE1;
+        int ww = oled_text_width(w, 1);
+        text_right(fb, OLED_WIDTH - 1, y, w);
+        text_fit(fb, 0, y, p->name, OLED_WIDTH - ww - CELL_W);
+    }
+}
+
 static void scan_settings(char *out, size_t n, const scan_info_t *sc)
 {
     snprintf(out, n, "%s %d dpi", paper_label(sc->paper), sc->dpi);
@@ -366,10 +405,19 @@ void oled_ui_render(const oled_state_t *st, uint8_t *fb)
         render_scan(fb, sc);
     } else if (job_recent) {
         render_job(fb, pa);
+    } else if (st->nprinters >= 2) {
+        render_printers(fb, st);
     } else if (!pa->status.connected) {
         headline(fb, "NO PRINTER");
         line(fb, Y_LINE1, "Turn on the printer,");
         line(fb, Y_LINE2, "check the USB cable");
+    } else if (st->unknown_printer && st->unknown_printer[0]) {
+        // printed with the default driver, which this printer may not understand;
+        // a problem it reports (no paper) still comes first
+        const char *p = problem(&pa->status);
+        headline(fb, p ? p : "UNKNOWN");
+        line(fb, Y_LINE1, st->unknown_printer);
+        line(fb, Y_LINE2, "Printer not supported");
     } else {
         const char *p = problem(&pa->status);
         headline(fb, p ? p : "READY");

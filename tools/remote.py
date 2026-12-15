@@ -3,7 +3,8 @@
 
   tools/remote.py info                 firmware, memory, tasks, OTA state
   tools/remote.py log [-f]             the log kept on the board; -f follows it live
-  tools/remote.py upload [image.bin]   update the firmware over WiFi (default: the last build)
+  tools/remote.py upload [image.bin]   update the firmware over WiFi (default: the one env built,
+                                       else REMOTE_ENV=<env>)
   tools/remote.py reboot
   tools/remote.py crash [--erase]      fetch and decode the last crash's core dump (with the
                                        build's ELF if it is here, else the board's symbol table)
@@ -29,9 +30,19 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HTTP_PORT = int(os.environ.get("REMOTE_HTTP_PORT", 8080))     # other ports: tests through QEMU
 LOG_PORT = int(os.environ.get("REMOTE_LOG_PORT", 2323))
-BUILD = os.path.join(ROOT, ".pio", "build", "esp32s3")
+BUILDS = os.path.join(ROOT, ".pio", "build")
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import gen_symbols  # noqa: E402
+
+
+def builds(hardware=False):
+    """The build directories with a firmware image: REMOTE_ENV's only, when set.
+    hardware: not the qemu env's (its app_main is the self test, not the printer)."""
+    env = os.environ.get("REMOTE_ENV")
+    if env:
+        return [os.path.join(BUILDS, env)]
+    return sorted(d for d in glob.glob(os.path.join(BUILDS, "*"))
+                  if os.path.exists(os.path.join(d, "firmware.bin")) and not (hardware and os.path.basename(d) == "qemu"))
 
 
 def config_value(key):
@@ -115,7 +126,15 @@ def wait_for(ip, cond, timeout):
 
 
 def cmd_upload(ip, a):
-    path = a.image or os.path.join(BUILD, "firmware.bin")
+    path = a.image
+    if not path:
+        # the image must be the board's own env (esp32s3, supermini): flash and
+        # PSRAM settings differ and the board cannot tell
+        found = builds(hardware=True)
+        if len(found) > 1:
+            sys.exit("builds of several envs (%s): set REMOTE_ENV=<env> or give the image" %
+                     ", ".join(os.path.basename(d) for d in found))
+        path = os.path.join(found[0] if found else os.path.join(BUILDS, "esp32s3"), "firmware.bin")
     if not os.path.exists(path):
         sys.exit("%s not found: build first (pio run)" % path)
     new_sha = image_elf_sha(path)
@@ -277,9 +296,14 @@ def find_elf(sha, given):
         found = sorted(glob.glob(os.path.join(ROOT, ".pio", "elf", sha + "*.elf")))
         if found:
             return found[0]
-        binfile = os.path.join(BUILD, "firmware.bin")
-        if os.path.exists(binfile) and image_elf_sha(binfile).startswith(sha[:16]):
-            return os.path.join(BUILD, "firmware.elf")
+        for d in builds():
+            binfile = os.path.join(d, "firmware.bin")
+            try:
+                same = image_elf_sha(binfile).startswith(sha[:16])
+            except (OSError, SystemExit):
+                continue        # missing or not an image (an interrupted build): not this one
+            if same:
+                return os.path.join(d, "firmware.elf")
     return None
 
 
@@ -292,7 +316,7 @@ def cmd_crash(ip, a):
         if status != 200:
             print(body.decode(errors="replace").strip())
             return
-        path = os.path.join(BUILD if os.path.isdir(BUILD) else ".", "coredump-%s.bin" % time.strftime("%Y%m%d-%H%M%S"))
+        path = os.path.join(BUILDS if os.path.isdir(BUILDS) else ".", "coredump-%s.bin" % time.strftime("%Y%m%d-%H%M%S"))
         with open(path, "wb") as f:
             f.write(body)
     dump = CoreDump(body)

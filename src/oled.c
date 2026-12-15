@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "local_config.h"
 #include "oled_ui.h"
+#include "print_job.h"
 #include "scan_service.h"
 #include "sdkconfig.h"
 #include "usb_printer.h"
@@ -161,16 +162,63 @@ static void gather(oled_state_t *st)
         wifi_get_ip(st->ip, sizeof(st->ip));
         st->rssi = wifi_rssi();
     }
-    st->started = airprint_get_activity(&st->print) == 0;
-    if (!st->started) {
+    // one screen, up to two printers: the one printing, else the one that
+    // just printed, else the first a driver takes, else the first attached
+    int slot = -1, n = airprint_printer_count(), n_printers = n;
+    airprint_activity_t a;
+    for (int i = 0; i < n && slot < 0; i++)
+        if (airprint_get_activity(i, &a) == 0 && a.job.id && a.job.ended_ago < 0)
+            slot = i;
+    for (int i = 0; i < USB_PRINTER_SLOTS && slot < 0; i++)
+        if (usb_printer_job_active(i))  // the button's test page
+            slot = i;
+    for (int i = 0; i < n && slot < 0; i++)
+        if (airprint_get_activity(i, &a) == 0 && a.job.id && a.job.ended_ago < 60)
+            slot = i;
+    for (int i = 0; i < USB_PRINTER_SLOTS && slot < 0; i++) {
+        usb_printer_info_t info;
+        if (usb_printer_get_info(i, &info) && info.supported)
+            slot = i;
+    }
+    for (int i = 0; i < USB_PRINTER_SLOTS && slot < 0; i++)
+        if (usb_printer_connected(i))
+            slot = i;
+    if (slot < 0)
+        slot = 0;
+    st->unknown_printer = print_job_unknown_printer(slot);
+    // a slot AirPrint has no printer for (MODE=dev has printer 0 only): its USB state
+    bool have = slot < n && airprint_get_activity(slot, &st->print) == 0;
+    st->started = have || n > 0;
+    if (!have) {
         // no WiFi: the button's test page still works
-        st->print.status.connected = usb_printer_connected();
-        st->print.status.busy = usb_printer_job_active();
+        st->print.status.connected = usb_printer_connected(slot);
+        st->print.status.busy = usb_printer_job_active(slot);
         st->print.job.percent = -1;
         st->print.job.ended_ago = -1;
     }
     if (st->started)
         scan_service_get_info(&st->scan);
+
+    // every attached printer, for the idle screen
+    for (int i = 0; i < USB_PRINTER_SLOTS && st->nprinters < OLED_MAX_PRINTERS; i++) {
+        usb_printer_info_t info;
+        if (!usb_printer_get_info(i, &info))
+            continue;
+        oled_printer_t *p = &st->printers[st->nprinters++];
+        p->supported = info.supported;
+        const char *unknown = print_job_unknown_printer(i);
+        const char *name = p->supported ? print_job_driver(i)->make_model : unknown && unknown[0] ? unknown : "Printer";
+        snprintf(p->name, sizeof(p->name), "%s", name);
+        size_t len = strlen(p->name);
+        if (len > 7 && !strcmp(p->name + len - 7, " series"))
+            p->name[len - 7] = 0;
+        if (!(st->started && i < n_printers && airprint_get_activity(i, &a) == 0)) {
+            memset(&a, 0, sizeof(a));
+            a.status.connected = true;
+            a.status.busy = usb_printer_job_active(i);
+        }
+        p->status = a.status;
+    }
 }
 
 static void oled_task(void *arg)
@@ -270,7 +318,7 @@ void oled_start(const char *hostname)
         return;
     }
     ESP_LOGI(TAG, "display at 0x%02x (SDA GPIO%d, SCL GPIO%d)", s_addr, CONFIG_OLED_SDA_GPIO, CONFIG_OLED_SCL_GPIO);
-    if (xTaskCreate(oled_task, "oled", 4096, NULL, 2, &s_task) != pdPASS)
+    if (xTaskCreate(oled_task, "oled", 6144, NULL, 2, &s_task) != pdPASS)
         ESP_LOGE(TAG, "cannot start the display task");
 }
 

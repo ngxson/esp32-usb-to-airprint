@@ -6,6 +6,7 @@ dependencies.lock
 # generated from sdkconfig.defaults + Kconfig on every build
 sdkconfig.esp32s3
 sdkconfig.qemu
+sdkconfig.supermini
 sdkconfig.old
 
 # local settings (WiFi credentials); the committed template is .env.example
@@ -32,6 +33,7 @@ host/*.raw
 
 # downloaded / built Gutenprint reference
 tools/gutenprint_ref/build/
+tools/brlaser_ref/build/
 
 __pycache__/
 *.pyc

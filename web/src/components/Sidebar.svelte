@@ -4,36 +4,36 @@
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import Layers from '@lucide/svelte/icons/layers';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
-  import { device } from '../lib/device.svelte';
+  import { device, scanAvailable, visiblePrinters } from '../lib/device.svelte';
+  import { summaryLine } from '../lib/devicestate';
   import { files } from '../lib/files.svelte';
   import { work } from '../lib/process.svelte';
   import { scanProgress } from '../lib/scan.svelte';
 
   let { current, home }: { current: string; home: boolean } = $props();
 
+  const shown = $derived(visiblePrinters());
   const printerLine = $derived.by(() => {
-    const p = device.printer;
     if (!device.loaded) return 'Connecting…';
-    if (!p) return 'Unavailable';
-    if (!p.connected) return 'Printer not connected';
-    const job = p.jobs.find((j) => j.id === p.active);
-    if (job && job.state === 'processing') return `Printing · page ${job.pages + 1}`;
-    if (device.scan?.state === 'scanning') return 'Busy scanning';
-    const low = p.supplies.find((s) => s.level >= 0 && s.level <= 10);
-    if (p.reasons.some((r) => r.endsWith('-error'))) return p.message;
-    return low ? `Ready · ${low.name} ink low` : 'Ready';
+    return summaryLine(device.printers, device.scan?.state === 'scanning');
   });
 
   const scanLine = $derived.by(() => {
     const s = device.scan;
     if (!device.loaded) return 'Connecting…';
-    if (!s || !s.scanner) return 'No scanner';
+    if (!s || !scanAvailable()) return 'No scanner';
     if (s.state === 'scanning') return s.lines ? `Scanning · ${Math.round(scanProgress(s) * 100)}%` : 'Warming up…';
     return 'Ready';
   });
 
   const items = $derived([
-    { id: 'printer', label: 'Printer', icon: Printer, line: printerLine, desc: 'Status, ink and print jobs' },
+    {
+      id: 'printer',
+      label: shown.length > 1 ? 'Printers' : 'Printer',
+      icon: Printer,
+      line: printerLine,
+      desc: 'Status, ink and print jobs',
+    },
     { id: 'scanner', label: 'Scanner', icon: ScanLine, line: scanLine, desc: 'Scan documents and photos' },
     {
       id: 'files',
@@ -52,10 +52,10 @@
   ]);
 
   const tone = $derived.by(() => {
-    const p = device.printer;
     if (!device.online) return 'err';
-    if (!p?.connected) return 'warn';
-    if (p.state === 'processing' || device.scan?.state === 'scanning') return 'busy';
+    const ps = shown.filter((p) => p.supported && p.connected);
+    if (!ps.length) return 'warn';
+    if (ps.some((p) => p.state === 'processing') || device.scan?.state === 'scanning') return 'busy';
     return 'ok';
   });
 </script>
@@ -64,8 +64,13 @@
   <div class="brand">
     <div class="logo"><Printer size={22} /></div>
     <div class="grow">
-      <div class="name ellipsis">{device.printer?.name || 'Printer'}</div>
-      <div class="model ellipsis">{device.printer?.model || ''}</div>
+      {#if shown.length > 1}
+        <div class="name ellipsis">Printers</div>
+        <div class="model ellipsis">{shown.map((p) => p.model || p.device).join(' · ')}</div>
+      {:else}
+        <div class="name ellipsis">{shown[0]?.name || 'Printer'}</div>
+        <div class="model ellipsis">{shown[0]?.model || ''}</div>
+      {/if}
     </div>
   </div>
 

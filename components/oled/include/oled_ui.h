@@ -27,6 +27,14 @@ extern "C" {
 
 // how long a finished job or scan stays on the screen
 #define OLED_RESULT_S 60
+// printers listed on the idle screen
+#define OLED_MAX_PRINTERS 2
+
+typedef struct {
+    char name[32];              // model, without " series"
+    bool supported;             // a driver takes it
+    airprint_status_t status;   // its status (connected, reasons)
+} oled_printer_t;
 
 typedef struct {
     const char *name;           // host name
@@ -34,7 +42,12 @@ typedef struct {
     char ip[16];                // "" while not connected
     int rssi;                   // dBm, 0 = unknown
     bool started;               // the print server runs (else only print.status.connected counts)
+    const char *unknown_printer;    // the attached printer's name when no driver knows it, else NULL or ""
     airprint_activity_t print;
+    // the attached printers: with two, the idle screen lists them instead of
+    // one printer's message and ink levels
+    int nprinters;
+    oled_printer_t printers[OLED_MAX_PRINTERS];
     scan_info_t scan;           // state NULL = no scanner service
 } oled_state_t;
 

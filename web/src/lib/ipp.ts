@@ -1,5 +1,6 @@
 // Just enough IPP (RFC 8010/8011) to print from the browser: requests are
-// built here and POSTed to /ipp/print, the device's own printer URI.
+// built here and POSTed to the printer's resource on the device (/ipp/print,
+// /ipp/print2 for the second printer).
 
 export const OP = {
   PRINT_JOB: 0x0002,
@@ -29,8 +30,10 @@ type Value = { tag: number; value: string | number };
 const enc = new TextEncoder();
 let requestId = 1;
 
-export function printerUri(): string {
-  return `ipp://${location.host}/ipp/print`;
+export const DEFAULT_PATH = '/ipp/print';
+
+export function printerUri(path = DEFAULT_PATH): string {
+  return `ipp://${location.host}${path}`;
 }
 
 // operation attributes after charset / language, in order
@@ -129,17 +132,17 @@ function user(): string {
   return 'Web browser';
 }
 
-export function printJobRequest(jobName: string, format: string): Uint8Array {
+export function printJobRequest(jobName: string, format: string, path = DEFAULT_PATH): Uint8Array {
   return encodeRequest(OP.PRINT_JOB, [
-    ['printer-uri', { tag: TAG.URI, value: printerUri() }],
+    ['printer-uri', { tag: TAG.URI, value: printerUri(path) }],
     ['requesting-user-name', { tag: TAG.NAME, value: user() }],
     ['job-name', { tag: TAG.NAME, value: jobName.slice(0, 60) }],
     ['document-format', { tag: TAG.MIMETYPE, value: format }],
   ]);
 }
 
-async function call(body: Uint8Array): Promise<IppResponse> {
-  const r = await fetch('/ipp/print', {
+async function call(body: Uint8Array, path: string): Promise<IppResponse> {
+  const r = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/ipp' },
     body: body as BodyInit,
@@ -148,21 +151,24 @@ async function call(body: Uint8Array): Promise<IppResponse> {
   return decodeResponse(await r.arrayBuffer());
 }
 
-export async function cancelJob(id: number): Promise<IppResponse> {
+// path: the printer the job is on
+export async function cancelJob(id: number, path = DEFAULT_PATH): Promise<IppResponse> {
   return call(
     encodeRequest(OP.CANCEL_JOB, [
-      ['printer-uri', { tag: TAG.URI, value: printerUri() }],
+      ['printer-uri', { tag: TAG.URI, value: printerUri(path) }],
       ['job-id', { tag: TAG.INTEGER, value: id }],
       ['requesting-user-name', { tag: TAG.NAME, value: user() }],
     ]),
+    path,
   );
 }
 
-export async function identifyPrinter(): Promise<IppResponse> {
+export async function identifyPrinter(path = DEFAULT_PATH): Promise<IppResponse> {
   return call(
     encodeRequest(OP.IDENTIFY_PRINTER, [
-      ['printer-uri', { tag: TAG.URI, value: printerUri() }],
+      ['printer-uri', { tag: TAG.URI, value: printerUri(path) }],
       ['requesting-user-name', { tag: TAG.NAME, value: user() }],
     ]),
+    path,
   );
 }

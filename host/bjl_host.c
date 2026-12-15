@@ -133,16 +133,33 @@ static int cmd_encode(bjl_model_id_t model, bjl_mode_id_t mode, bjl_paper_id_t p
 // a P4 PBM: width, height and the 1-bit rows (MSB first, 1 = black)
 #define PBM_MAX 1000000    // pixels per side
 
-// A PBM header number, after whitespace and # comments
+static bool pbm_space(int c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+}
+
+// skips a # comment up to the CR or LF that ends it (consumed); false at EOF
+static bool pbm_comment(FILE *f)
+{
+    int c;
+    while ((c = fgetc(f)) != EOF && c != '\n' && c != '\r')
+        ;
+    return c != EOF;
+}
+
+// A PBM header number, after whitespace and # comments. The byte after it
+// (whitespace, or a comment and its line end) is consumed: after the last
+// number that is the one separator before the raster.
 static bool pbm_number(FILE *f, int *v)
 {
     int c;
     while ((c = fgetc(f)) != EOF) {
-        if (c == '#')
-            while ((c = fgetc(f)) != EOF && c != '\n')
-                ;
-        else if (c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != '\v' && c != '\f')   // PBM whitespace
+        if (c == '#') {
+            if (!pbm_comment(f))
+                return false;
+        } else if (!pbm_space(c)) {
             break;
+        }
     }
     if (c == EOF || c < '0' || c > '9')
         return false;
@@ -154,7 +171,9 @@ static bool pbm_number(FILE *f, int *v)
     }
     if (*v > PBM_MAX)
         return false;
-    return c != EOF;    // the one whitespace byte before the raster is consumed
+    if (c == '#')
+        return pbm_comment(f);
+    return pbm_space(c);
 }
 
 // "P4", width, height (comments allowed); the raster follows

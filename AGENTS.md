@@ -451,7 +451,7 @@ For a board left at the printer without a USB cable: normal printing and scannin
 
 ## Gotchas
 
-- QEMU cannot emulate octal PSRAM; `CONFIG_SPIRAM_IGNORE_NOTFOUND=y` lets the firmware boot without it. So in QEMU everything is internal RAM: its scan buffer is 48 KB (176 KB starved the emulated Ethernet during the 600 dpi print test: "no mem for receive buffer"), and a kept 150 dpi scan does not fit there.
+- QEMU cannot emulate octal PSRAM; `CONFIG_SPIRAM_IGNORE_NOTFOUND=y` lets the firmware boot without it. Its scan buffer is 16 KB of internal RAM. With 48 KB after adding the second printer slot, the 600 dpi print produced no bytes and the 300 dpi scan was truncated. A kept 150 dpi scan must fail cleanly.
 - QEMU does not emulate the quad I/O read command: with QIO, direct flash reads (`esp_partition_read`: OTA image check, core dump) return garbage while mmap reads work. The qemu env builds with DIO (`sdkconfig.defaults.qemu`); the board keeps QIO.
 - PlatformIO's `board_build.flash_mode` only affects the uploader. QIO is set by `CONFIG_ESPTOOLPY_FLASHMODE_QIO` (the header still reads "dio", which is expected on the S3).
 - Symbol clash: the WiFi blob exports `scan_cancel` (and friends), so the scan service's API is prefixed `scan_service_`.

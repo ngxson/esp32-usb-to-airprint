@@ -32,7 +32,7 @@
 // No PSRAM in QEMU: a small buffer in internal RAM (a bigger one starves the
 // network during the 600 dpi print test). Streams wrap it many times; a kept
 // scan does not fit and must fail cleanly.
-#define SCAN_BUF_SIZE (48 * 1024)
+#define SCAN_BUF_SIZE (16 * 1024)
 
 static const char *TAG = "selftest";
 

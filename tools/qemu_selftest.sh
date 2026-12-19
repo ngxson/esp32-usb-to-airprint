@@ -119,14 +119,14 @@ if grep -q "QEMU_SELFTEST ipp ready" "$OUT/serial.log"; then
     same "scan stream 150 dpi A4" "$OUT/esp150.jpg" "$OUT/ref150.jpg"
     curl -s -m 1800 -o "$OUT/esp300.jpg" "$S/stream.jpg?dpi=300&paper=letter" || true
     same "scan stream 300 dpi Letter (ring wraps)" "$OUT/esp300.jpg" "$OUT/ref300.jpg"
-    # the 48 KB buffer cannot hold a kept scan: it must fail cleanly
+    # the buffer cannot hold a kept scan: it must fail cleanly
     curl -s -m 10 -X POST "$S/last?paper=a4" >/dev/null || true
     for i in $(seq 1 900); do
         curl -s -m 10 "$S/status" | grep -q '"state":"scanning"' || break
         sleep 1
     done
     if curl -s -m 10 "$S/status" | grep -q "does not fit"; then
-        echo "MATCH scan kept 150 dpi: refused cleanly (does not fit in the 48 KB buffer)"
+        echo "MATCH scan kept 150 dpi: refused cleanly (does not fit in the buffer)"
     else
         echo "MISMATCH scan kept 150 dpi: $(curl -s -m 10 "$S/status")"; status=1
     fi

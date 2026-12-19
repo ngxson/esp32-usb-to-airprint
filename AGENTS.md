@@ -4,6 +4,8 @@ User-facing setup is in README.md. This file is the technical record: how the fi
 
 ## Working rules
 
+- **Never credit an AI assistant as a co-author.** Do not add a `Co-authored-by:` trailer for Claude, Codex, Copilot or any other AI tool, including when squashing or merging a PR. Keep human authors and co-authors.
+
 > [!IMPORTANT]
 > PRs adding support for a new printer should ideally include a photo of a test page printed through the ESP32. This shows other owners of the same model that printing works on real hardware.
 

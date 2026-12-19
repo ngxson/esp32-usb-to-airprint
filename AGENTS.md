@@ -4,6 +4,9 @@ User-facing setup is in README.md. This file is the technical record: how the fi
 
 ## Working rules
 
+> [!IMPORTANT]
+> PRs adding support for a new printer should ideally include a photo of a test page printed through the ESP32. This shows other owners of the same model that printing works on real hardware.
+
 - **Verify before touching hardware.** Every change goes through the host tests (`tools/run_tests.sh`, with `GUTENPRINT=1 AIRPRINT=1` for printing, IPP, scanning or HTTP changes, `WEB=1` for the web UI) and, when firmware behaviour changes, the QEMU self test (`tools/qemu_selftest.sh`).
 - **Flash only with the user's go-ahead.** That includes OTA updates (`pio run -t ota`, `tools/remote.py upload`), reboots and the `panic` test. Reading `/info`, the remote log, the status pages and the serial log of a running board is fine. A real scan is harmless but scans whatever is on the glass: the user's documents are private, so don't describe them and don't keep copies.
 - **Never read or print the secrets** in `.env` or the generated `src/local_config.h`. To check whether a key is set, test for a non-empty value without printing it, e.g. `grep -qE '^WIFI_SSID=.+' .env`. Reading a non-secret key (`HOSTNAME`, `MODE`) is fine.

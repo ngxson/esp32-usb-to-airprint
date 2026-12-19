@@ -19,34 +19,43 @@ Turns any USB-only printers into a wireless printer and scanner. An ESP32-S3 boa
 
 ## Supported printers
 
+### Tested on hardware
+
+| Printer | Printing | Scanning | Added in |
+|---|---|---|---|
+| Canon PIXMA MG2550S | Colour, 300 and 600 dpi | yes | Original driver |
+| Canon PIXMA MG2510 | Colour | yes | Original driver, [tested in #16](https://github.com/ngxson/esp32-usb-to-airprint/pull/16) |
+| Canon PIXMA G1010 | Colour, 600 dpi tested. 300 dpi not tested on paper. | No scanner | [#12](https://github.com/ngxson/esp32-usb-to-airprint/pull/12) |
+| Canon MF221d (MF220 series) | Black and white, including duplex | yes (flatbed only) | [#15](https://github.com/ngxson/esp32-usb-to-airprint/pull/15) |
+| Brother HL-2140 | Black and white, 600 dpi | No scanner | [#21](https://github.com/ngxson/esp32-usb-to-airprint/pull/21) |
+| Grozziie TP732H | Thermal labels, 80 × 130 mm at 203 dpi | No scanner | [#10](https://github.com/ngxson/esp32-usb-to-airprint/pull/10) |
+| HP Deskjet 2540 | Colour, 300 and 600 dpi | Not supported | [#22](https://github.com/ngxson/esp32-usb-to-airprint/pull/22) |
+| Kyocera FS-1040 | Black and white, 600 dpi | No scanner | [#14](https://github.com/ngxson/esp32-usb-to-airprint/pull/14) |
+
+### Expected to work
+
+These models have drivers but haven't been tested on hardware. The [PIXMA drivers](https://github.com/ngxson/esp32-usb-to-airprint/commit/7398e0d245e66c7189f4fa109c4c59d57047dad0) predate the community PRs.
+
 | Series | Models | Scan |
 |---|---|---|
-| 🟢 MG2500 | MG2550S | yes |
-| 🟢 G1010 | G1010 | no scanner |
-| 🟡 MG2400 | MG2410 to MG2490 | yes |
-| 🟡 MG2500 | MG2510 to MG2590 (other than the MG2500S) | yes |
-| 🟡 P200 | P200 | no scanner |
-| 🟡 MG2900 | MG2910 to MG2990 | yes |
-| 🟡 MG3000 | MG3010 to MG3090 | yes |
-| 🟡 E470 | E470 to E478 | yes |
-| 🟡 E460 | E460 to E468 | yes |
-| 🟡 iP2800 | iP2810 to iP2899 | no scanner |
-| 🟡 E3100 | E3170 to E3195 | yes |
-| 🟡 TS3100 | TS3110 to TS3195 | yes |
-| 🟡 MP230 | MP230 to MP237 | yes |
-| 🟡 iP2700 | iP2700 to iP2788 | no scanner |
-| 🟡 MP250, MP270, MP280 | MP250 to MP288 | yes |
-| 🟡 MP490, MP493, MP495 | MP490 to MP499 | yes |
-| 🟡 MX340, MX350 | MX340 to MX358 | yes (glass only) |
-| 🟡 MX360, MX410, MX420 | MX360 to MX428 | yes (glass only) |
-| 🟢 Grozziie TP732H 80 mm thermal label printer | TP732H (USB 4c4a:c200) | no scanner |
-| 🟢 Brother HL-2140 | HL-2140 (monochrome laser) | no scanner |
-| 🟢 HP Deskjet 2540 | Deskjet 2540 to 2546R | no (scanner not supported) |
-| 🟢 Kyocera FS-1040 | FS-1040 (KPSL, 600 dpi, black and white) | no scanner |
-| 🟢 MF220 (laser, black and white) | MF221d (other MF220 Series models expected) | yes (glass only) |
-
-- 🟢 Validated on real printer
-- 🟡 Expected to work, not tested on real hardware yet.
+| [Canon MF220](https://github.com/ngxson/esp32-usb-to-airprint/pull/15) | Other MF220 series models | yes (glass only) |
+| [HP Deskjet 2540](https://github.com/ngxson/esp32-usb-to-airprint/pull/22) | Other models through 2546R | not supported |
+| Canon MG2400 | MG2410 to MG2490 | yes |
+| Canon MG2500 | MG2510 to MG2590 (except MG2510 and MG2550S) | yes |
+| Canon P200 | P200 | no scanner |
+| Canon MG2900 | MG2910 to MG2990 | yes |
+| Canon MG3000 | MG3010 to MG3090 | yes |
+| Canon E470 | E470 to E478 | yes |
+| Canon E460 | E460 to E468 | yes |
+| Canon iP2800 | iP2810 to iP2899 | no scanner |
+| Canon E3100 | E3170 to E3195 | yes |
+| Canon TS3100 | TS3110 to TS3195 | yes |
+| Canon MP230 | MP230 to MP237 | yes |
+| Canon iP2700 | iP2700 to iP2788 | no scanner |
+| Canon MP250, MP270, MP280 | MP250 to MP288 | yes |
+| Canon MP490, MP493, MP495 | MP490 to MP499 | yes |
+| Canon MX340, MX350 | MX340 to MX358 | yes (glass only) |
+| Canon MX360, MX410, MX420 | MX360 to MX428 | yes (glass only) |
 
 The firmware recognises the printer when it is plugged in. Two printers can be attached at once through a powered USB hub (the `supermini` build has hub support on; for the `esp32s3` build set `CONFIG_USB_HOST_HUBS_SUPPORTED=y` in `sdkconfig.defaults` and delete `sdkconfig.esp32s3`, which PlatformIO regenerates from the defaults, or turn it on with `pio run -e esp32s3 -t menuconfig`): each gets its own AirPrint queue (the second is announced as "<model> @ <printer name>"), and the web page lets you pick one when printing. Not every pair fits: the ESP32-S3 has 8 USB host channels, and the hub plus a Canon with its scanner (an MG2500) take all of them, so such a printer cannot share the hub with a second one (the channel budget is in AGENTS.md). A printer the firmware does not know is shown as "not supported" and is not printed to. Other printers? Please open an issue or a PR.
 

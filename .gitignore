@@ -27,6 +27,7 @@ host/airprint_host.dSYM/
 host/oled_host
 host/oled_host.dSYM/
 host/rastertoprinter
+host/rastertoprinter.dSYM/
 host/kpsl_host
 host/kpsl_host.dSYM/
 host/ufr2_host

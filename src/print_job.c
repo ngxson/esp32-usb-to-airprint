@@ -238,7 +238,7 @@ esp_err_t print_job_test_page(int slot, bool dry_run, int dpi, print_stats_t *st
         ESP_LOGE(TAG, "printer not ready: %s", esp_err_to_name(err));
         return err;
     }
-    char label[64];
+    char label[80];
     if (dry_run)
         snprintf(label, sizeof(label), "DRY RUN");      // = TESTPAGE_DRYRUN_INFO, as the host harness
     else

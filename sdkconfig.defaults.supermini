@@ -7,6 +7,7 @@
 # CONFIG_ESPTOOLPY_FLASHSIZE_16MB is not set
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_4mb.csv"
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 
 # 2 MB quad PSRAM (not octal). The shared scan buffer takes all of it but
 # 512 KB: about 1.4 MB, enough for kept 150 dpi scans; 600 dpi is streamed

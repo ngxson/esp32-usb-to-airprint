@@ -13,6 +13,7 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 # 512 KB: about 1.4 MB, enough for kept 150 dpi scans; 600 dpi is streamed
 # CONFIG_SPIRAM_MODE_OCT is not set
 CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC=y
 
 # Status screen on pins the Super Mini breaks out (GPIO41/42 are not)
 CONFIG_OLED_SDA_GPIO=8

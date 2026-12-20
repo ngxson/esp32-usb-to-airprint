@@ -1,5 +1,6 @@
 <script lang="ts">
   import Upload from '@lucide/svelte/icons/upload';
+  import DavButton from '../components/DavButton.svelte';
   import Printer from '@lucide/svelte/icons/printer';
   import Download from '@lucide/svelte/icons/download';
   import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -273,6 +274,7 @@
                 {#if menu === f.id}
                   <div class="menu card" role="menu">
                     <button onclick={() => toWork(f)}><Layers size={16} /> Add to Process</button>
+                    <DavButton files={[f]} />
                     <button onclick={() => rename(f)}><Pencil size={16} /> Rename</button>
                     <button class="danger" onclick={() => del(f)}><Trash2 size={16} /> Delete</button>
                   </div>
@@ -308,6 +310,7 @@
         {selected.length && shown.every((f) => selected.includes(f.id)) ? 'None' : 'All'}
       </button>
       <button class="btn danger" onclick={bulkDelete} disabled={!chosen.length || busy}><Trash2 size={17} /> Delete</button>
+      <DavButton files={chosen} disabled={busy} />
       <button class="btn primary" onclick={bulkPdf} disabled={!chosen.length || busy}>
         {#if busy}<LoaderCircle size={17} class="spin" />{:else}<FileDown size={17} />{/if} Save as PDF
       </button>

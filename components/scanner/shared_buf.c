@@ -40,15 +40,31 @@ uint8_t *sbuf_acquire(sbuf_user_t user, size_t *size)
     return p;
 }
 
-void sbuf_release(sbuf_user_t user, size_t content_len)
+static const uint8_t *release(sbuf_user_t user, size_t content_len, bool read_back)
 {
+    const uint8_t *p = NULL;
     pthread_mutex_lock(&s_lock);
     if (s_writer == user) {
         s_writer = SBUF_NONE;
         s_owner = content_len ? user : SBUF_NONE;
         s_len = content_len <= s_size ? content_len : 0;
+        if (read_back && s_len) {
+            s_readers++;
+            p = s_data;
+        }
     }
     pthread_mutex_unlock(&s_lock);
+    return p;
+}
+
+void sbuf_release(sbuf_user_t user, size_t content_len)
+{
+    release(user, content_len, false);
+}
+
+const uint8_t *sbuf_release_and_read(sbuf_user_t user, size_t content_len)
+{
+    return release(user, content_len, true);
 }
 
 const uint8_t *sbuf_read_begin(sbuf_user_t user, size_t *len)

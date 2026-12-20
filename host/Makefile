@@ -23,10 +23,11 @@ bjl_host: bjl_host.c $(BJL) $(PRINTERS) ../components/airprint/printer_driver.c 
           ../components/airprint/include/printer_driver.h
 	$(CC) $(CFLAGS) $(INC) bjl_host.c $(BJL) $(PRINTERS) ../components/airprint/printer_driver.c -lm -o $@
 
-airprint_host: airprint_host.c fake_iclass.c fake_iclass.h $(BJL) $(AIRPRINT) $(PRINTERS) $(SCANNER) $(WEBUI) $(OLED) ../components/airprint/include/*.h \
+DAV = ../components/webdav
+airprint_host: airprint_host.c fake_iclass.c fake_iclass.h $(DAV)/webdav.c $(DAV)/include/webdav.h $(BJL) $(AIRPRINT) $(PRINTERS) $(SCANNER) $(WEBUI) $(OLED) ../components/airprint/include/*.h \
                ../components/airprint/*.h ../components/scanner/include/*.h ../components/webui/include/*.h \
                ../components/oled/include/*.h
-	$(CC) $(CFLAGS) $(INC) airprint_host.c fake_iclass.c $(BJL) $(AIRPRINT) $(PRINTERS) $(SCANNER) $(WEBUI) $(OLED) -lm -lpthread -o $@
+	$(CC) $(CFLAGS) $(INC) -I$(DAV)/include airprint_host.c fake_iclass.c $(DAV)/webdav.c $(BJL) $(AIRPRINT) $(PRINTERS) $(SCANNER) $(WEBUI) $(OLED) -lm -lpthread -lcurl -o $@
 
 # CUPS filter (tools/cups/README.md); for the server: make rastertoprinter CFLAGS=-O2
 rastertoprinter: cups_filter.c $(BJL) $(PRINTERS) ../components/airprint/raster.c ../components/airprint/printer_driver.c \

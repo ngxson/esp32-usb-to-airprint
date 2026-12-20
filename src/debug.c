@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -298,6 +299,8 @@ static void log_stream_task(void *arg)
 // HTTP
 
 static bool (*s_busy)(void);
+static _Atomic(const char *) s_ota_state;
+static size_t s_dump_size;
 static uint32_t s_boot_id;              // random per boot: tells a client the board restarted
 
 static esp_err_t send_text(httpd_req_t *req, const char *status, const char *text)
@@ -363,7 +366,7 @@ static esp_err_t info_get(httpd_req_t *req)
                      "internal   %u KB free, %u KB lowest, %u KB largest block\n"
                      "psram      %u KB free, %u KB lowest\n",
                      app->version, app->project_name, app->date, app->time, app->idf_ver, elf, MODE,
-                     run ? run->label : "?", ota_state_name(run), next ? next->label : "none", up / 86400,
+                     run ? run->label : "?", atomic_load(&s_ota_state), next ? next->label : "none", up / 86400,
                      up / 3600 % 24, up / 60 % 60, up % 60, (unsigned long)s_boot_id, reset_reason(),
                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                      (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
@@ -373,14 +376,17 @@ static esp_err_t info_get(httpd_req_t *req)
     wifi_ap_record_t ap;
     if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
         n += snprintf(out + n, INFO_SIZE - n, "wifi_rssi  %d dBm, channel %d\n", ap.rssi, ap.primary);
-    size_t cd_addr, cd_size;
-    if (esp_core_dump_image_get(&cd_addr, &cd_size) == ESP_OK)
-        n += snprintf(out + n, INFO_SIZE - n, "coredump   %u bytes (GET /coredump)\n", (unsigned)cd_size);
+    if (s_dump_size)
+        n += snprintf(out + n, INFO_SIZE - n, "coredump   %u bytes (GET /coredump)\n", (unsigned)s_dump_size);
     else
         n += snprintf(out + n, INFO_SIZE - n, "coredump   none\n");
-    n += snprintf(out + n, INFO_SIZE - n, "\ntask             state prio stack_free  num\n");
-    if (INFO_SIZE - n > 3000)     // vTaskList has no size limit: about 45 bytes per task
-        vTaskList(out + n);     // name, state, priority, stack high water mark (bytes), number
+    if (s_busy && s_busy()) {
+        snprintf(out + n, INFO_SIZE - n, "\ntask list omitted while busy\n");
+    } else {
+        n += snprintf(out + n, INFO_SIZE - n, "\ntask             state prio stack_free  num\n");
+        if (INFO_SIZE - n > 3000 && uxTaskGetNumberOfTasks() < 60)
+            vTaskList(out + n);
+    }
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     esp_err_t r = httpd_resp_send(req, out, HTTPD_RESP_USE_STRLEN);
     free(out);
@@ -447,7 +453,7 @@ static const char *check_image(const uint8_t *p, size_t n)
 static esp_err_t raw_post(httpd_req_t *req)
 {
     if (s_busy && s_busy())
-        return send_text(req, "409 Conflict", "busy printing or scanning, try again later\n");
+        return send_text(req, "409 Conflict", "device busy, try again later\n");
     if (usb_printer_connected(1))
         return send_text(req, "409 Conflict", "raw jobs require a single printer in slot 0\n");
     if (usb_printer_job_begin(0) != ESP_OK)
@@ -477,7 +483,7 @@ static esp_err_t raw_post(httpd_req_t *req)
 static esp_err_t ota_post(httpd_req_t *req)
 {
     if (s_busy && s_busy())
-        return send_text(req, "409 Conflict", "busy printing or scanning, try again later\n");
+        return send_text(req, "409 Conflict", "device busy, try again later\n");
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     size_t total = req->content_len;
     if (!part)
@@ -626,6 +632,8 @@ static esp_err_t symbols_get(httpd_req_t *req)
 static esp_err_t coredump_erase_post(httpd_req_t *req)
 {
     esp_err_t r = esp_core_dump_image_erase();
+    if (r == ESP_OK)
+        s_dump_size = 0;
     return send_text(req, r == ESP_OK ? "200 OK" : "500 Internal Server Error",
                      r == ESP_OK ? "core dump erased\n" : "erase failed\n");
 }
@@ -651,6 +659,10 @@ static esp_err_t loglevel_post(httpd_req_t *req)
 esp_err_t debug_server_start(bool (*busy)(void))
 {
     s_busy = busy;
+    atomic_store(&s_ota_state, ota_state_name(esp_ota_get_running_partition()));
+    size_t addr;
+    if (esp_core_dump_image_get(&addr, &s_dump_size) != ESP_OK)
+        s_dump_size = 0;
     s_boot_id = esp_random();
     if (s_ring)
         xTaskCreate(log_stream_task, "log_stream", 4096, NULL, 3, NULL);
@@ -704,7 +716,11 @@ void debug_ota_confirm(bool (*healthy)(void), int settle_s, int timeout_s)
         vTaskDelay(pdMS_TO_TICKS(1000));
         ok_for = healthy() ? ok_for + 1 : 0;
         if (ok_for >= settle_s) {
-            esp_ota_mark_app_valid_cancel_rollback();
+            if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
+                ESP_LOGE(TAG, "could not confirm new firmware");
+                continue;
+            }
+            atomic_store(&s_ota_state, "valid");
             ESP_LOGW(TAG, "new firmware confirmed");
             return;
         }

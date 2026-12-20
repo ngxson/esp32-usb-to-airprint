@@ -123,6 +123,7 @@ struct airprint_http {
     char path[128];
     char host[96];
     char if_none_match[48];
+    bool webdav_request;
     bool keep_alive;
     bool http10;                // HTTP/1.0 client: no chunked responses
     bool chunked_out;           // streaming response uses chunked encoding
@@ -319,6 +320,11 @@ int airprint_http_read_body(airprint_http_t *c, void *buf, size_t max)
         got += (size_t)k;
     }
     return (int)got;
+}
+
+int64_t airprint_http_webdav_length(airprint_http_t *c)
+{
+    return c->webdav_request && !c->chunked ? c->remaining : -1;
 }
 
 const char *airprint_http_host(airprint_http_t *c)
@@ -1732,6 +1738,7 @@ static void *conn_thread(void *arg)
         c->in_chunks = false;
         c->host[0] = 0;
         c->if_none_match[0] = 0;
+        c->webdav_request = false;
         bool expect_continue = false, has_length = false;
         int hl;
         while ((hl = read_line(c, line, sizeof(line))) > 0) {
@@ -1755,6 +1762,8 @@ static void *conn_thread(void *arg)
                     c->keep_alive = true;
             } else if (!strcasecmp(line, "Host")) {
                 snprintf(c->host, sizeof(c->host), "%s", v);
+            } else if (!strcasecmp(line, "X-WebDAV") && !strcmp(v, "1")) {
+                c->webdav_request = true;
             } else if (!strcasecmp(line, "If-None-Match")) {
                 snprintf(c->if_none_match, sizeof(c->if_none_match), "%s", v);
             }

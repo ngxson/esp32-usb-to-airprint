@@ -2,3 +2,7 @@
 # quad I/O read command, so direct flash reads (OTA image checks, core dump)
 # return garbage there with QIO
 CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC=y
+# CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP is not set
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=32

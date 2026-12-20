@@ -12,6 +12,7 @@
 #   WEB=1 tools/run_tests.sh         + the web UI in headless Chrome against the
 #                                      host server (print, scan, sync, Process)
 set -euo pipefail
+unset WEBDAV_URL WEBDAV_USERNAME WEBDAV_PASSWORD WEBDAV_FOLDER WEBDAV_AUTO_UPLOAD
 cd "$(dirname "$0")/.."
 OUT=host/out
 mkdir -p $OUT
@@ -284,6 +285,7 @@ if [ -n "${WEB:-}" ]; then
     trap 'kill $SERVER 2>/dev/null' EXIT
     sleep 1
     (cd web && BASE=http://localhost:$PORT SERVER_PID=$SERVER node tests/e2e.mjs 2>&1 | grep -E "^- |^e2e|Error|rror:" | head -20)
+    (cd web && BASE=http://localhost:$PORT SERVER_PID=$SERVER node tests/webdav.mjs)
     for j in host/out/job-*.prn; do
         python3 tools/bjl_decode.py $j --png ${j%.prn}.png --scale 4 --quiet | grep -E "^page|DECODE ERROR" | sed "s|^|  $(basename $j): |"
     done

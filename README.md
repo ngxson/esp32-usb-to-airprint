@@ -98,6 +98,28 @@ NOTE: You may also need to bridge the "USB-OTG" solder join on the board, so tha
 - **Print from a phone or a Mac:** on an iPhone, Share → Print and pick the printer. On a Mac, add it in System Settings → Printers & Scanners.
 - **Scan on a Mac:** open Image Capture (or Preview → File → Import from Scanner) and pick the printer.
 
+### Uploads to Nextcloud or WebDAV
+
+On the `esp32s3` build, open **Settings** on the printer page. Paste the HTTPS WebDAV URL from Nextcloud Files settings (e.g. `https://cloud.example.com/remote.php/dav/files/alex/`), enter your username and an app password, and pick an existing folder such as `Scans`. The server needs a publicly trusted certificate. The 4 MB Super Mini build omits WebDAV to fit the OTA slots.
+
+When upgrading an existing build, back up any custom settings and regenerate `sdkconfig.esp32s3` from `sdkconfig.defaults`. The defaults use PSRAM for TLS, prefer it for WiFi and lwIP, and limit the TCP receive window to 11520 bytes. With internal RAM only, certificate verification can fail during an upload.
+
+- In **Files**, open a file or select several, then choose **Upload to WebDAV**. Files go through the ESP32 one at a time. A failed upload stops the batch. The printer asks the server not to overwrite existing files.
+- **Auto upload scans to WebDAV** sends completed button and web scans as `scan-<id>.jpg`. A kept scan occupies the scan buffer until the upload ends. For streamed 600 dpi web scans, keep the browser open until the upload finishes. AirScan/eSCL scans stay local.
+- Use a trusted LAN. The printer page uses HTTP without authentication. Anyone with access can change the destination, enable automatic uploads or send files. The ESP32 stores the app password in NVS and never sends it back to the browser. **Remove credentials** clears the configuration.
+
+To lock the settings, set these in `.env` before building:
+
+```ini
+WEBDAV_URL=https://cloud.example.com/remote.php/dav/files/alex/
+WEBDAV_USERNAME=alex
+WEBDAV_PASSWORD=your-app-password
+WEBDAV_FOLDER=Scans
+WEBDAV_AUTO_UPLOAD=1
+```
+
+Any nonempty value locks all five settings and overrides NVS. URL, username and password are required. The folder defaults to the WebDAV root and auto-upload defaults to off (`0`). Invalid settings disable uploads. Clear all five and rebuild to use the saved settings again. The app password is part of the firmware image, so keep that image private. The host server reads the same keys from its process environment.
+
 ## Adding OLED screen and buttons
 
 This step is **optional**, you can connect a SSD1315 OLED screen with the pinout below:
@@ -142,6 +164,8 @@ The Super Mini has a single USB-C port, and the printer needs it:
 - With 2 MB of PSRAM, the scan buffer is about 1.4 MB: kept scans up to 150 dpi (A4 is about 400 KB) are fine, 300 dpi kept scans of busy pages can fail, and 600 dpi is streamed as on the bigger board.
 
 ## Development
+
+The host AirPrint server needs libcurl development headers. Its WebDAV settings last until the server exits. `WEB=1 tools/run_tests.sh` tests uploads against a local WebDAV stand-in.
 
 Set `MODE=dev` and flash: print jobs are processed but not printed, and scans show a built-in test page.
 

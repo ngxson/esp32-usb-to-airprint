@@ -30,6 +30,7 @@ function savedChoice(): string | null {
 export const device = $state({
   online: false, // the event stream is up
   loaded: false,
+  dav: null as { enabled: number; auto: number; busy: number; last: number } | null,
   printers: [] as PrinterState[],
   scan: null as ScanState | null,
   chosen: savedChoice(), // the printer picked in the print dialog
@@ -69,6 +70,7 @@ function apply(js: unknown) {
   const st = parseState(js as Parameters<typeof parseState>[0]);
   device.printers = st.printers;
   device.scan = st.scan;
+  device.dav = (js as { webdav?: typeof device.dav }).webdav ?? null;
   device.loaded = true;
   for (const fn of [...listeners]) fn(prev);
 }

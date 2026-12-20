@@ -7,6 +7,7 @@ import * as db from './db';
 import { device, onState, type ScanState } from './device.svelte';
 import { addFile, stamp, storedFile, type StoredFile } from './files.svelte';
 import { toast } from './ui.svelte';
+import { upload } from './webdav.svelte';
 
 export type ScanPaper = 'a4' | 'letter' | 'card';
 
@@ -151,11 +152,28 @@ export async function startKept(paper: ScanPaper, dpi: number): Promise<string> 
 
 let streamAbort: AbortController | null = null;
 
+async function streamResult(id: string) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3000);
+  try {
+    const res = await fetch(`/scan/status?id=${encodeURIComponent(id)}`, {
+      cache: 'no-store', signal: controller.signal,
+    });
+    const result = res.ok ? await res.json() : null;
+    return result?.id === id ? result.state : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 // 600 dpi: the JPEG comes straight to this page
 export async function startStream(paper: ScanPaper, dpi: number): Promise<StoredFile | null> {
   scanUi.error = '';
   streamAbort = new AbortController();
   scanUi.streaming = true;
+  scanUi.lastFile = null;
   const parts: BlobPart[] = [];
   let got = 0;
   try {
@@ -176,10 +194,23 @@ export async function startStream(paper: ScanPaper, dpi: number): Promise<Stored
       }
     }
     setPreview(parts, id);
-    if (device.scan?.state === 'canceled') return null;
+    const scanId = r.headers.get('X-Scan-Id');
+    const confirmed = scanId ? await streamResult(scanId) : null;
+    const state = confirmed ?? (device.scan?.id === scanId ? device.scan.state : null);
+    if (state === 'canceled' || state === 'failed') {
+      if (scanUi.previewId === id) {
+        URL.revokeObjectURL(scanUi.preview);
+        scanUi.preview = '';
+      }
+      return null;
+    }
     const f = await addFile({ name: scanName(), blob: new Blob(parts, { type: 'image/jpeg' }), source: 'scan' });
     scanUi.lastFile = f;
     toast('Scan saved to Files', 'ok');
+    if (device.dav?.auto) {
+      if (confirmed === 'done') void upload([{ ...f, name: `scan-${scanId}.jpg` }], true);
+      else toast('Could not confirm scan completion. WebDAV upload skipped.', 'error');
+    }
     return f;
   } catch (e) {
     if ((e as Error).name !== 'AbortError') scanUi.error = (e as Error).message;

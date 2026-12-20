@@ -6,6 +6,7 @@
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import Modal from './Modal.svelte';
+  import DavButton from './DavButton.svelte';
   import { download, fileSource, formatSize, removeFile, type StoredFile } from '../lib/files.svelte';
   import { addFilesToWork } from '../lib/process.svelte';
   import { renderPage } from '../lib/source';
@@ -80,6 +81,7 @@
     </span>
     <button class="btn ghost danger" onclick={del} aria-label="Delete"><Trash2 size={17} /></button>
     <button class="btn" onclick={toWork}><Layers size={17} /> Process</button>
+    <DavButton files={[file]} />
     <button class="btn" onclick={() => download(file.blob, file.name)}><Download size={17} /> Download</button>
     <button class="btn primary" onclick={print}><Printer size={17} /> Print</button>
   {/snippet}

@@ -89,6 +89,10 @@ static IN_CORE_DUMP struct {
     int last_dpi;
     char id[24];                // this scan: "<boot>-<n>", unique across boots
     char last_id[24];           // the kept scan
+    struct {
+        char id[24];
+        scan_state_t state;
+    } results[8];
     const char *source;         // who started it: "web", "stream", "button", "escl"
     int readers;                // connections reading the kept scan while it is written
     bool released;              // the buffer was given back (kept or not)
@@ -211,6 +215,9 @@ static void *scan_thread(void *arg)
     S.producing = false;
     S.t_end = now_us();
     S.state = ok ? ST_DONE : S.cancel ? ST_CANCELED : ST_FAILED;
+    unsigned slot = S.seq % (sizeof(S.results) / sizeof(S.results[0]));
+    memcpy(S.results[slot].id, S.id, sizeof(S.id));
+    S.results[slot].state = S.state;
     snprintf(S.error, sizeof(S.error), "%s",
              ok ? "" : S.overflow ? "the image does not fit in memory" : pixma_strerror(err));
     pthread_cond_broadcast(&s_cond);
@@ -223,10 +230,18 @@ static void *scan_thread(void *arg)
         memcpy(S.last_id, S.id, sizeof(S.last_id));
     }
     uint64_t bytes = S.wpos;
-    sbuf_release(SBUF_SCAN, keep);
+    const uint8_t *jpeg = NULL;
+    if (keep && s_cfg->kept)
+        jpeg = sbuf_release_and_read(SBUF_SCAN, keep);
+    else
+        sbuf_release(SBUF_SCAN, keep);
     S.released = true;          // from now on readers go through sbuf_read_begin
     pthread_mutex_unlock(&s_lock);
     events_poke();
+    if (jpeg) {
+        s_cfg->kept(S.id, jpeg, keep);
+        sbuf_read_end();
+    }
 
     double secs = (S.t_end - S.t_start) / 1e6;
     LOGI("scan %s: %d lines, %llu bytes of JPEG, %.1f s (%.1f s encoding)%s%s", STATE_NAMES[S.state], lines,
@@ -363,7 +378,9 @@ static scan_area_t paper_area(int paper, int dpi)
 // consumer). Returns the scan's final state.
 static scan_state_t send_stream(airprint_http_t *h, const char *type)
 {
-    bool client_ok = airprint_http_stream_begin(h, type, "Cache-Control: no-store\r\n") == 0;
+    char headers[96];
+    snprintf(headers, sizeof(headers), "Cache-Control: no-store\r\nX-Scan-Id: %s\r\n", S.id);
+    bool client_ok = airprint_http_stream_begin(h, type, headers) == 0;
     pthread_mutex_lock(&s_lock);
     while (client_ok) {
         while (S.rpos == S.wpos && S.producing)
@@ -534,10 +551,28 @@ void scan_service_get_info(scan_info_t *info)
     pthread_mutex_unlock(&s_lock);
 }
 
-static void handle_status(airprint_http_t *h)
+static void handle_status(airprint_http_t *h, const char *query)
 {
-    char js[640];
-    int n = scan_service_status_json(NULL, js, sizeof(js));
+    char js[640], id[32];
+    query_get(query, "id", id, sizeof(id));
+    int n = 0;
+    if (id[0]) {
+        pthread_mutex_lock(&s_lock);
+        for (size_t i = 0; i < sizeof(S.results) / sizeof(S.results[0]); i++) {
+            if (!strcmp(S.results[i].id, id)) {
+                n = snprintf(js, sizeof(js), "{\"id\":\"%s\",\"state\":\"%s\"}",
+                             S.results[i].id, STATE_NAMES[S.results[i].state]);
+                break;
+            }
+        }
+        pthread_mutex_unlock(&s_lock);
+        if (!n) {
+            send_text(h, 404, "No result for this scan");
+            return;
+        }
+    } else {
+        n = scan_service_status_json(NULL, js, sizeof(js));
+    }
     airprint_http_send_ex(h, "200 OK", "application/json", "Cache-Control: no-store\r\n", js, n > 0 ? (size_t)n : 0);
 }
 
@@ -930,7 +965,7 @@ bool scan_service_http(airprint_http_t *h, const char *method, const char *path)
         else
             send_text(h, 405, "use GET");
     } else if (!strcmp(route, "/scan/status")) {
-        get ? handle_status(h) : send_text(h, 405, "use GET");
+        get ? handle_status(h, query) : send_text(h, 405, "use GET");
     } else if (!strcmp(route, "/scan/stream.jpg")) {
         !strcmp(method, "GET") ? handle_stream(h, query) : send_text(h, 405, "use GET");    // HEAD would scan
     } else if (!strcmp(route, "/scan/last")) {

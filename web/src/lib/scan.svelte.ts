@@ -152,6 +152,22 @@ export async function startKept(paper: ScanPaper, dpi: number): Promise<string> 
 
 let streamAbort: AbortController | null = null;
 
+async function streamResult(id: string) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3000);
+  try {
+    const res = await fetch(`/scan/status?id=${encodeURIComponent(id)}`, {
+      cache: 'no-store', signal: controller.signal,
+    });
+    const result = res.ok ? await res.json() : null;
+    return result?.id === id ? result.state : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 // 600 dpi: the JPEG comes straight to this page
 export async function startStream(paper: ScanPaper, dpi: number): Promise<StoredFile | null> {
   scanUi.error = '';
@@ -179,11 +195,7 @@ export async function startStream(paper: ScanPaper, dpi: number): Promise<Stored
     }
     setPreview(parts, id);
     const scanId = r.headers.get('X-Scan-Id');
-    const result = scanId
-      ? await fetch(`/scan/status?id=${encodeURIComponent(scanId)}`, { cache: 'no-store' })
-          .then(res => res.ok ? res.json() : null).catch(() => null)
-      : null;
-    const confirmed = scanId && result?.id === scanId ? result.state : null;
+    const confirmed = scanId ? await streamResult(scanId) : null;
     const state = confirmed ?? (device.scan?.id === scanId ? device.scan.state : null);
     if (state === 'canceled' || state === 'failed') {
       if (scanUi.previewId === id) {

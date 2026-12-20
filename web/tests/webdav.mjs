@@ -141,24 +141,29 @@ try {
   const oldId = scan.headers.get('x-scan-id');
   assert.deepEqual(await (await fetch(`${base}/scan/status?id=${oldId}`)).json(), { id: oldId, state: 'done' });
   assert.equal((await fetch(`${base}/scan/status?id=unknown`)).status, 404);
-  assert.equal((await fetch(api, { method: 'POST', headers, body: `${url}\nalex\n\nMy scans/2026\n0` })).status, 200);
-  assert.equal((await fetch(`${api}/scan`, { method: 'POST', headers, body })).status, 403);
   const recent = scanner.locator('.recent .thumb');
-  const saved = await recent.count();
   const start = scanner.getByRole('button', { name: 'Scan', exact: true });
-  for (const state of ['canceled', 'failed', 'unavailable']) {
+  for (const state of ['timeout', 'canceled', 'failed', 'unavailable']) {
+    const saved = await recent.count();
     const id = `fixture-${state}`;
     await scanner.route('**/scan/stream.jpg*', route => route.fulfill({
       contentType: 'image/jpeg', headers: { 'X-Scan-Id': id }, body: jpeg,
     }), { times: 1 });
     const status = `${base}/scan/status?id=${id}`;
-    await scanner.route(status, route => route.fulfill(state === 'unavailable'
-      ? { status: 404 } : { json: { id, state } }), { times: 1 });
-    const checked = scanner.waitForResponse(status, { timeout: 5000 });
+    await scanner.route(status, route => {
+      if (state === 'timeout') return;
+      return route.fulfill(state === 'unavailable' ? { status: 404 } : { json: { id, state } });
+    }, { times: 1 });
+    const checked = scanner.waitForRequest(status, { timeout: 5000 });
     await start.click();
     await checked;
     await start.waitFor({ timeout: 5000 });
-    assert.equal(await recent.count(), saved + Number(state === 'unavailable'));
+    assert.equal(await recent.count(), saved + Number(state === 'unavailable' || state === 'timeout'));
+    if (state === 'timeout') {
+      await scanner.getByText(/WebDAV upload skipped/).waitFor({ timeout: 2000 });
+      assert.equal((await fetch(api, { method: 'POST', headers, body: `${url}\nalex\n\nMy scans/2026\n0` })).status, 200);
+      assert.equal((await fetch(`${api}/scan`, { method: 'POST', headers, body })).status, 403);
+    }
   }
   assert.equal(received.length, 6);
   for (const r of received) {

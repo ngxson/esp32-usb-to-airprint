@@ -19,30 +19,48 @@ Turns any USB-only printers into a wireless printer and scanner. An ESP32-S3 boa
 
 ## Supported printers
 
+### Tested on hardware
+
+| Printer | Printing | Scanning | Added in |
+|---|---|---|---|
+| Canon PIXMA MG2550S | Colour, 300 and 600 dpi | yes | Original driver |
+| Canon PIXMA MG2510 | Colour | yes | Original driver, [tested in #16](https://github.com/ngxson/esp32-usb-to-airprint/pull/16) |
+| Canon PIXMA G1010 | Colour, 600 dpi tested. 300 dpi not tested on paper. | No scanner | [#12](https://github.com/ngxson/esp32-usb-to-airprint/pull/12) |
+| Canon MF221d (MF220 series) | Black and white, including duplex | yes (flatbed only) | [#15](https://github.com/ngxson/esp32-usb-to-airprint/pull/15) |
+| Brother HL-2140 | Black and white, 600 dpi | No scanner | [#21](https://github.com/ngxson/esp32-usb-to-airprint/pull/21) |
+| Brother HL-L2300D | Black and white, 600 dpi, single-sided (Letter, A4, Legal, A5) | No scanner | [#13](https://github.com/ngxson/esp32-usb-to-airprint/pull/13) |
+| Grozziie TP732H | Thermal labels, 80 × 130 mm at 203 dpi | No scanner | [#10](https://github.com/ngxson/esp32-usb-to-airprint/pull/10) |
+| HP Deskjet 2540 | Colour, 300 and 600 dpi | Not supported | [#22](https://github.com/ngxson/esp32-usb-to-airprint/pull/22) |
+| Kyocera FS-1040 | Black and white, 600 dpi | No scanner | [#14](https://github.com/ngxson/esp32-usb-to-airprint/pull/14) |
+
+### Expected to work
+
+These models have drivers but haven't been tested on hardware. The [PIXMA drivers](https://github.com/ngxson/esp32-usb-to-airprint/commit/7398e0d245e66c7189f4fa109c4c59d57047dad0) predate the community PRs.
+
 | Series | Models | Scan |
 |---|---|---|
-| 🟢 MG2500 | MG2550S | yes |
-| 🟡 MG2400 | MG2410 to MG2490 | yes |
-| 🟡 MG2500 | MG2510 to MG2590 (other than the MG2500S) | yes |
-| 🟡 P200 | P200 | no scanner |
-| 🟡 MG2900 | MG2910 to MG2990 | yes |
-| 🟡 MG3000 | MG3010 to MG3090 | yes |
-| 🟡 E470 | E470 to E478 | yes |
-| 🟡 E460 | E460 to E468 | yes |
-| 🟡 iP2800 | iP2810 to iP2899 | no scanner |
-| 🟡 E3100 | E3170 to E3195 | yes |
-| 🟡 TS3100 | TS3110 to TS3195 | yes |
-| 🟡 MP230 | MP230 to MP237 | yes |
-| 🟡 iP2700 | iP2700 to iP2788 | no scanner |
-| 🟡 MP250, MP270, MP280 | MP250 to MP288 | yes |
-| 🟡 MP490, MP493, MP495 | MP490 to MP499 | yes |
-| 🟡 MX340, MX350 | MX340 to MX358 | yes (glass only) |
-| 🟡 MX360, MX410, MX420 | MX360 to MX428 | yes (glass only) |
+| [Canon MF220](https://github.com/ngxson/esp32-usb-to-airprint/pull/15) | Other MF220 series models | yes (glass only) |
+| [HP Deskjet 2540](https://github.com/ngxson/esp32-usb-to-airprint/pull/22) | Other models through 2546R | not supported |
+| Canon MG2400 | MG2410 to MG2490 | yes |
+| Canon MG2500 | MG2510 to MG2590 (except MG2510 and MG2550S) | yes |
+| Canon P200 | P200 | no scanner |
+| Canon MG2900 | MG2910 to MG2990 | yes |
+| Canon MG3000 | MG3010 to MG3090 | yes |
+| Canon E470 | E470 to E478 | yes |
+| Canon E460 | E460 to E468 | yes |
+| Canon iP2800 | iP2810 to iP2899 | no scanner |
+| Canon E3100 | E3170 to E3195 | yes |
+| Canon TS3100 | TS3110 to TS3195 | yes |
+| Canon MP230 | MP230 to MP237 | yes |
+| Canon iP2700 | iP2700 to iP2788 | no scanner |
+| Canon MP250, MP270, MP280 | MP250 to MP288 | yes |
+| Canon MP490, MP493, MP495 | MP490 to MP499 | yes |
+| Canon MX340, MX350 | MX340 to MX358 | yes (glass only) |
+| Canon MX360, MX410, MX420 | MX360 to MX428 | yes (glass only) |
 
-- 🟢 Validated on real printer
-- 🟡 Expected to work, not tested on real hardware yet.
+The firmware recognises the printer when it is plugged in. Two printers can be attached at once through a powered USB hub (the `supermini` build has hub support on; for the `esp32s3` build set `CONFIG_USB_HOST_HUBS_SUPPORTED=y` in `sdkconfig.defaults` and delete `sdkconfig.esp32s3`, which PlatformIO regenerates from the defaults, or turn it on with `pio run -e esp32s3 -t menuconfig`): each gets its own AirPrint queue (the second is announced as "<model> @ <printer name>"), and the web page lets you pick one when printing. Not every pair fits: the ESP32-S3 has 8 USB host channels, and the hub plus a Canon with its scanner (an MG2500) take all of them, so such a printer cannot share the hub with a second one (the channel budget is in AGENTS.md). A printer the firmware does not know is shown as "not supported" and is not printed to. Other printers? Please open an issue or a PR.
 
-The firmware recognises the printer when it is plugged in. Other printers? Please open an issue or a PR.
+The drivers also work from a Linux CUPS server, without the board: see [tools/cups/README.md](tools/cups/README.md).
 
 ## What you need
 
@@ -105,6 +123,25 @@ For buttons, wire each one between a pin and GND:
 
 While the screen is off, a press only wakes it up.
 
+## ESP32-S3 Super Mini
+
+The small Super Mini boards (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM) work too, with their own build: use `-e supermini` in every command (`pio run -e supermini -t upload`, `pio run -e supermini -t ota`). It has a 4 MB partition table, quad PSRAM and the OLED on pins the board breaks out:
+
+| OLED | Super Mini |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| SDA | GPIO8 |
+| SCL | GPIO9 |
+
+The buttons stay on GPIO4 and GPIO5, and the RGB LED on GPIO48.
+
+The Super Mini has a single USB-C port, and the printer needs it:
+- Flash it first over that port (hold BOOT while plugging it in if the upload does not find it), with `MODE=debug` so later updates go over WiFi.
+- Then plug the printer in through a USB-C OTG adapter (USB-C plug to USB-A socket) and power the board from its **5V** pin. The serial log is on the TX/RX pins (GPIO43/44, 115200 baud); in debug mode `pio run -e supermini -t logs` shows it over WiFi.
+- The printer needs 5 V on the port's VBUS to notice it is plugged in. On many Super Minis a diode sits between VBUS and the 5V pin, so 5 V fed into the 5V pin does not reach the port. Measure VBUS at the adapter's USB-A socket; if it is not about 5 V, bridge the diode or feed 5 V to the socket directly.
+- With 2 MB of PSRAM, the scan buffer is about 1.4 MB: kept scans up to 150 dpi (A4 is about 400 KB) are fine, 300 dpi kept scans of busy pages can fail, and 600 dpi is streamed as on the bigger board.
+
 ## Development
 
 Set `MODE=dev` and flash: print jobs are processed but not printed, and scans show a built-in test page.
@@ -121,4 +158,6 @@ Each printer model is a driver in `components/printers/`, listed in `printers.c`
 
 MIT, see [LICENSE](LICENSE).
 
-The printer and scanner protocols follow [Gutenprint](https://gimp-print.sourceforge.io/) and [SANE](http://www.sane-project.org/)'s pixma backend. The JPEG encoder's DCT is a translation of libjpeg's `jfdctint.c`: this software is based in part on the work of the Independent JPEG Group. The web UI bundles [Svelte](https://svelte.dev/) (MIT) and [pdf.js](https://mozilla.github.io/pdf.js/) (Apache-2.0).
+The printer and scanner protocols follow [Gutenprint](https://gimp-print.sourceforge.io/) and [SANE](http://www.sane-project.org/)'s pixma backend; the Brother laser stream follows [brlaser](https://github.com/pdewacht/brlaser) (only compared against in the tests, not included). The HP Deskjet stream follows HPLIP's hpcups (https://developers.hp.com/hp-linux-imaging-and-printing): its mode 10 compression and PCL3GUI framing are ported from HPLIP's BSD-3-clause sources (Copyright (c) 1996 - 2015, HP Co.; the notice and license are kept in `components/printers/hp_pcl3gui.c`), and its GPL ErnieFilter is not used. The JPEG encoder's DCT is a translation of libjpeg's `jfdctint.c`: this software is based in part on the work of the Independent JPEG Group. The web UI bundles [Svelte](https://svelte.dev/) (MIT) and [pdf.js](https://mozilla.github.io/pdf.js/) (Apache-2.0).
+
+The Kyocera driver (`components/printers/kyocera_kpsl.c`) is a port of [rastertokpsl-re](https://github.com/sv99/rastertokpsl-re), copyright 2015 svolkov, Apache-2.0 ([license](components/printers/LICENSE.rastertokpsl-re)). It compresses with [JBIG-KIT](https://www.cl.cam.ac.uk/~mgk25/jbigkit/) 2.1 (`components/printers/jbig/`: `jbig.c`, `jbig.h`, `jbig_ar.c` and `jbig_ar.h` from the official release's `libjbig/`, unmodified), copyright 1995-2014 Markus Kuhn, GPL-2.0-or-later ([license](components/printers/jbig/COPYING)): a firmware built with it is distributed under the GPL, and its source is this repository.

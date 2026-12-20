@@ -6,6 +6,7 @@ dependencies.lock
 # generated from sdkconfig.defaults + Kconfig on every build
 sdkconfig.esp32s3
 sdkconfig.qemu
+sdkconfig.supermini
 sdkconfig.old
 
 # local settings (WiFi credentials); the committed template is .env.example
@@ -25,6 +26,16 @@ host/airprint_host
 host/airprint_host.dSYM/
 host/oled_host
 host/oled_host.dSYM/
+host/rastertoprinter
+host/rastertoprinter.dSYM/
+host/kpsl_host
+host/kpsl_host.dSYM/
+host/ufr2_host
+host/ufr2_host.dSYM/
+host/airprint_jobs_test
+host/airprint_jobs_test.dSYM/
+host/ufr2_failure_test
+host/ufr2_failure_test.dSYM/
 host/out/
 host/*.prn
 host/*.png
@@ -32,6 +43,8 @@ host/*.raw
 
 # downloaded / built Gutenprint reference
 tools/gutenprint_ref/build/
+tools/brlaser_ref/build/
+tools/hplip_ref/build/
 
 __pycache__/
 *.pyc

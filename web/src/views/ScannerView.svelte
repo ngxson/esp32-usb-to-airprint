@@ -5,7 +5,7 @@
   import Download from '@lucide/svelte/icons/download';
   import Layers from '@lucide/svelte/icons/layers';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-  import { device } from '../lib/device.svelte';
+  import { device, scanAvailable, scannerPrinter, visiblePrinters } from '../lib/device.svelte';
   import { download, files, formatSize, thumbUrl } from '../lib/files.svelte';
   import { addFilesToWork } from '../lib/process.svelte';
   import {
@@ -19,6 +19,7 @@
   } from '../lib/scan.svelte';
   import { go, openPrint, openViewer, toast } from '../lib/ui.svelte';
   import { defaultPaper } from '../lib/layout';
+  import { noScannerMessage } from '../lib/scanner';
 
   const saved = (() => {
     try {
@@ -44,7 +45,7 @@
   const progress = $derived(scanProgress(st));
   const recent = $derived(files.list.filter((f) => f.source === 'scan').slice(0, 8));
   const aspect = $derived(paper === 'card' ? 2400 / 1700 : paper === 'letter' ? 8.5 / 11 : 210 / 297);
-  const printerBusy = $derived(device.printer?.state === 'processing');
+  const printerBusy = $derived(scannerPrinter()?.state === 'processing');
 
   const statusText = $derived.by(() => {
     if (!st) return '';
@@ -109,14 +110,15 @@
         <button
           class="btn primary big"
           onclick={scan}
-          disabled={starting || !device.online || !st?.scanner || printerBusy}
+          disabled={starting || !device.online || !scanAvailable() || printerBusy}
         >
           {#if starting}<LoaderCircle size={18} class="spin" />{:else}<ScanLine size={18} />{/if} Scan
         </button>
       {/if}
     </div>
-    {#if device.loaded && !st?.scanner}
-      <p class="err small">No scanner: is the printer on and connected?</p>
+    {#if device.loaded && !scanAvailable()}
+      {@const owner = scannerPrinter() ?? visiblePrinters().find((p) => p.connected)}
+      <p class="err small">{noScannerMessage(owner?.connected, owner?.model)}</p>
     {:else if printerBusy}
       <p class="muted small">The printer is printing; scan when it is done.</p>
     {/if}

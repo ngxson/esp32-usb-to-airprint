@@ -2,6 +2,8 @@
 # Everything that can be verified without hardware.
 #   tools/run_tests.sh               host unit tests + test page decode
 #   GUTENPRINT=1 tools/run_tests.sh  + byte-for-byte comparison with Gutenprint
+#   BRLASER=1 tools/run_tests.sh     + the Brother encoder byte-for-byte against brlaser
+#   HPLIP=1 tools/run_tests.sh       + the HP encoder byte-for-byte against hpcups
 #   QEMU_XTENSA=... tools/run_tests.sh  + firmware dry run on emulated ESP32-S3
 #   AIRPRINT=1 tools/run_tests.sh    + AirPrint server on this Mac: IPP conformance
 #                                      (ipptool) and printing URF / PWG documents
@@ -18,7 +20,12 @@ OUT=$(cd $OUT && pwd)
 echo "== host unit tests"
 make -C host -s
 host/bjl_host selftest
+host/airprint_jobs_test
+host/ufr2_failure_test
+host/ufr2_host selftest | tail -1
 host/scan_host selftest 2>/dev/null | tail -1
+tools/test_scan_drivers.sh
+python3 tools/test_docs.py
 host/oled_host selftest
 
 echo "== status screen (all screens in $OUT/oled.png)"
@@ -57,23 +64,58 @@ for dpi in 300 600; do
     python3 tools/bjl_decode.py $OUT/testpage$dpi.prn --png $OUT/testpage$dpi.png --quiet | tail -6
 done
 
+echo "== TP732H label printer (components/printers/tp_label.c)"
+host/bjl_host tp732h-check tools/testdata/tp732h/*.prn
+if command -v cupsfilter >/dev/null; then
+    # CUPS's own chain (PDF -> CUPS raster, fit to the label) into the filter
+    cupsfilter -p tools/cups/tp732h.ppd -m application/vnd.cups-raster -o print-scaling=fit \
+        tools/testdata/tp732h/label-a6.pdf > $OUT/tp-label.ras 2>/dev/null
+    host/rastertoprinter 1 test label 1 "" $OUT/tp-label.ras > $OUT/tp-label.prn 2>/dev/null
+    python3 tools/tp732h_decode.py $OUT/tp-label.prn --png $OUT/tp-label.png
+else
+    echo "skipped the CUPS filter: no cupsfilter"
+fi
+
 if [ -n "${GUTENPRINT:-}" ]; then
     echo "== comparison with Gutenprint's MG2500 driver"
     [ -f tools/gutenprint_ref/build/ref600.prn ] || tools/gutenprint_ref/build_ref.sh
     R=tools/gutenprint_ref/build
-    [ -f $R/ref300_2pages.prn ] && [ -f $R/iP2700/ref300_2pages.prn ] || tools/gutenprint_ref/build_ref.sh
+    [ -f $R/ref300_2pages.prn ] && [ -f $R/iP2700/ref300_2pages.prn ] && [ -f $R/G1000/ref300_2pages.prn ] || tools/gutenprint_ref/build_ref.sh
     python3 tools/compare_gutenprint.py $R/ref300.prn 300
     python3 tools/compare_gutenprint.py $R/ref600.prn 600
     python3 tools/compare_gutenprint.py $R/ref300_letter.prn 300 --paper letter
     python3 tools/compare_gutenprint.py $R/ref300_2pages.prn 300
     echo "== comparison with Gutenprint, the other stream variants (canon_bjl.h models)"
-    for m in MG2900 iP2800 E3100 MP230 iP2700; do
+    for m in MG2900 iP2800 E3100 MP230 iP2700 G1000; do
         echo "-- $m"
         python3 tools/compare_gutenprint.py $R/$m/ref300.prn 300 --model $m
         python3 tools/compare_gutenprint.py $R/$m/ref600.prn 600 --model $m
         python3 tools/compare_gutenprint.py $R/$m/ref300_letter.prn 300 --paper letter --model $m
         python3 tools/compare_gutenprint.py $R/$m/ref300_2pages.prn 300 --model $m
     done
+fi
+
+echo "== Brother HL-2140 test page (decoded preview in $OUT/brother600.png)"
+for dpi in 300 600; do
+    host/bjl_host driver brother-hl2140 $dpi $OUT/brother$dpi.prn
+    python3 tools/hbp_decode.py $OUT/brother$dpi.prn --png $OUT/brother$dpi.png --scale 8 | grep page
+done
+
+if [ -n "${BRLASER:-}" ]; then
+    echo "== comparison with brlaser's encoder (Brother)"
+    [ -x tools/brlaser_ref/build/brl_ref ] || tools/brlaser_ref/build_ref.sh
+    python3 tools/compare_brlaser.py
+fi
+
+echo "== HP Deskjet 2540 test page (decoded preview in $OUT/hp600.png)"
+for dpi in 300 600; do
+    host/bjl_host driver hp-deskjet2540 $dpi $OUT/hp$dpi.prn
+    python3 tools/pcl3gui_decode.py $OUT/hp$dpi.prn --png $OUT/hp$dpi.png --scale 8 | grep page
+done
+if [ -n "${HPLIP:-}" ]; then
+    echo "== comparison with HPLIP's hpcups encoder (HP)"
+    [ -x tools/hplip_ref/build/hp_ref ] || tools/hplip_ref/build_ref.sh
+    python3 tools/compare_hplip.py
 fi
 
 if [ -n "${AIRPRINT:-}" ]; then

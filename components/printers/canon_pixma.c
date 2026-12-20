@@ -52,7 +52,7 @@ static void start_job(bjl_job_t *bjl, const printer_io_t *io)
         bjl->err = -1;
 }
 
-static void *job_begin(const printer_driver_t *d, const printer_io_t *io, int dpi, int paper)
+static void *job_begin(const printer_driver_t *d, const printer_io_t *io, int dpi, int paper, int sides)
 {
     canon_job_t *j = calloc(1, sizeof(*j));
     if (!j)
@@ -222,6 +222,7 @@ static const printer_paper_t PAPERS[] = {
 
 static const bjl_model_id_t MODELS[BJL_MODEL_COUNT] = {
     BJL_MODEL_MG2400, BJL_MODEL_MG2900, BJL_MODEL_IP2800, BJL_MODEL_E3100, BJL_MODEL_MP230, BJL_MODEL_IP2700,
+    BJL_MODEL_G1000,
 };
 
 // mdl: the IEEE 1284 MDL; pid: the USB product id (from SANE's pixma
@@ -236,7 +237,7 @@ static const bjl_model_id_t MODELS[BJL_MODEL_COUNT] = {
         .usb_vid = (pid) ? 0x04a9 : 0,                                                                                 \
         .usb_pid = pid,                                                                                                \
         .color = true,                                                                                                 \
-        .scanner = has_scanner,                                                                                        \
+        .scanner = (has_scanner) ? PRINTER_SCANNER_PIXMA : PRINTER_SCANNER_NONE,                                       \
         .resolutions = {300, 600},                                                                                     \
         .nresolutions = 2,                                                                                             \
         .papers = PAPERS,                                                                                              \
@@ -281,3 +282,5 @@ CANON_PIXMA(canon_mx350_driver, "canon-mx350", "MX350 series", 0x1742, BJL_MODEL
 CANON_PIXMA(canon_mx360_driver, "canon-mx360", "MX360 series", 0x174d, BJL_MODEL_IP2700, true);
 CANON_PIXMA(canon_mx410_driver, "canon-mx410", "MX410 series", 0x174e, BJL_MODEL_IP2700, true);
 CANON_PIXMA(canon_mx420_driver, "canon-mx420", "MX420 series", 0x174f, BJL_MODEL_IP2700, true);
+// G1010 (print only, IEEE 1284 CMD:BJRaster3,IVEC): G1000 stream, tested on paper (600 dpi test page)
+CANON_PIXMA(canon_g1010_driver, "canon-g1010", "G1010 series", 0x183c, BJL_MODEL_G1000, false);

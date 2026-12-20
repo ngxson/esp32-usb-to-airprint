@@ -13,6 +13,7 @@
 #include "esp_timer.h"
 #include "events.h"
 #include "fake_scanner.h"
+#include "webdav.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -282,7 +283,7 @@ static int dev_job_close(void *ctx, bool ok)
 
 static bool web_http(airprint_http_t *h, const char *method, const char *path)
 {
-    return scan_service_http(h, method, path) || events_http(h, method, path) || webui_http(h, method, path);
+    return webdav_http(h, method, path) || scan_service_http(h, method, path) || events_http(h, method, path) || webui_http(h, method, path);
 }
 
 static bool dev_http(void *ctx, airprint_http_t *h, const char *method, const char *path)
@@ -775,7 +776,9 @@ esp_err_t airprint_esp_start(const char *hostname, void (*on_job_state)(bool pri
 
     airprint_config_t *cfg = &s_slots[0].cfg;
     alloc_shared_buf();
+    webdav_init(WEBDAV_URL, WEBDAV_USERNAME, WEBDAV_PASSWORD, WEBDAV_FOLDER, WEBDAV_AUTO_UPLOAD);
     s_scan_cfg = (scan_config_t){
+        .kept = webdav_kept,
         .available = scan_available,
         .open = scan_open,
         .close = scan_close,

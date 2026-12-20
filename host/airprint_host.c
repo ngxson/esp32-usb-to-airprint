@@ -21,6 +21,7 @@
 #include "printer_driver.h"
 #include "fake_iclass.h"
 #include "fake_scanner.h"
+#include "webdav.h"
 #include "oled_ui.h"
 #include "scan_service.h"
 #include "shared_buf.h"
@@ -187,7 +188,7 @@ static bool http_handler(void *ctx, airprint_http_t *h, const char *method, cons
         send_oled(h);
         return true;
     }
-    return scan_service_http(h, method, path) || events_http(h, method, path) || webui_http(h, method, path);
+    return webdav_http(h, method, path) || scan_service_http(h, method, path) || events_http(h, method, path) || webui_http(h, method, path);
 }
 
 static volatile sig_atomic_t s_button;
@@ -265,10 +266,13 @@ int main(int argc, char **argv)
         return 1;
     sbuf_init(malloc(buf_kb * 1024), buf_kb * 1024);
     s_driver = cfg.driver;
+    webdav_init(getenv("WEBDAV_URL"), getenv("WEBDAV_USERNAME"), getenv("WEBDAV_PASSWORD"),
+                getenv("WEBDAV_FOLDER"), getenv("WEBDAV_AUTO_UPLOAD"));
     fake_iclass_init(&s_iclass);
     static scan_config_t scfg = {.available = scan_available, .open = scan_open, .close = scan_close,
                                  .protocol = scan_protocol, .uuid = "a4d1e9b2-0b6f-4c3e-9d2a-5e8f7c6b1a00"};
     scfg.make_model = cfg.driver->make_model;
+    scfg.kept = webdav_kept;
     scfg.io = cfg.driver->scanner == PRINTER_SCANNER_ICLASS ? fake_iclass_io(&s_iclass) : fake_scanner_io(&s_scanner);
     scan_service_init(&scfg);
     fprintf(stderr, "host: scanner emulated at %u KB/s, %u KB buffer\n", kbps, (unsigned)buf_kb);

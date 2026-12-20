@@ -7,6 +7,7 @@ import * as db from './db';
 import { device, onState, type ScanState } from './device.svelte';
 import { addFile, stamp, storedFile, type StoredFile } from './files.svelte';
 import { toast } from './ui.svelte';
+import { upload } from './webdav.svelte';
 
 export type ScanPaper = 'a4' | 'letter' | 'card';
 
@@ -178,6 +179,13 @@ export async function startStream(paper: ScanPaper, dpi: number): Promise<Stored
     setPreview(parts, id);
     if (device.scan?.state === 'canceled') return null;
     const f = await addFile({ name: scanName(), blob: new Blob(parts, { type: 'image/jpeg' }), source: 'scan' });
+    if (device.dav?.auto) {
+      const id = r.headers.get('X-Scan-Id');
+      void fetch('/scan/status', { cache: 'no-store' }).then(res => res.json()).then(async st => {
+        if (st.id !== id || st.state !== 'done') throw new Error();
+        await upload([{ ...f, name: `scan-${id}.jpg` }]);
+      }).catch(() => toast('Could not confirm scan completion. WebDAV upload skipped.', 'error'));
+    }
     scanUi.lastFile = f;
     toast('Scan saved to Files', 'ok');
     return f;

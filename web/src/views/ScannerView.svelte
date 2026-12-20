@@ -3,6 +3,7 @@
   import CircleStop from '@lucide/svelte/icons/circle-stop';
   import Printer from '@lucide/svelte/icons/printer';
   import Download from '@lucide/svelte/icons/download';
+  import DavButton from '../components/DavButton.svelte';
   import Layers from '@lucide/svelte/icons/layers';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import { device, scanAvailable, scannerPrinter, visiblePrinters } from '../lib/device.svelte';
@@ -162,6 +163,7 @@
             }}><Layers size={17} /> Process</button
           >
           <button class="btn ghost" onclick={() => download(f.blob, f.name)}><Download size={17} /> Download</button>
+          <DavButton files={[f]} />
         </div>
       {/if}
     </div>

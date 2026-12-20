@@ -86,6 +86,7 @@ void airprint_http_send_ex(airprint_http_t *h, const char *status, const char *t
                            const void *body, size_t len);
 // Reads up to max bytes of the request body; returns the count (0 at the end) or < 0.
 int airprint_http_read_body(airprint_http_t *h, void *buf, size_t max);
+int64_t airprint_http_webdav_length(airprint_http_t *h);
 // The request's Host header ("" if none), e.g. "canon-mg2500.local:80".
 const char *airprint_http_host(airprint_http_t *h);
 // The request's If-None-Match header ("" if none).

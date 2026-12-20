@@ -224,9 +224,14 @@ static void *scan_thread(void *arg)
     }
     uint64_t bytes = S.wpos;
     sbuf_release(SBUF_SCAN, keep);
+    const uint8_t *jpeg = keep && s_cfg->kept ? sbuf_read_begin(SBUF_SCAN, &keep) : NULL;
     S.released = true;          // from now on readers go through sbuf_read_begin
     pthread_mutex_unlock(&s_lock);
     events_poke();
+    if (jpeg) {
+        s_cfg->kept(S.id, jpeg, keep);
+        sbuf_read_end();
+    }
 
     double secs = (S.t_end - S.t_start) / 1e6;
     LOGI("scan %s: %d lines, %llu bytes of JPEG, %.1f s (%.1f s encoding)%s%s", STATE_NAMES[S.state], lines,
@@ -363,7 +368,9 @@ static scan_area_t paper_area(int paper, int dpi)
 // consumer). Returns the scan's final state.
 static scan_state_t send_stream(airprint_http_t *h, const char *type)
 {
-    bool client_ok = airprint_http_stream_begin(h, type, "Cache-Control: no-store\r\n") == 0;
+    char headers[96];
+    snprintf(headers, sizeof(headers), "Cache-Control: no-store\r\nX-Scan-Id: %s\r\n", S.id);
+    bool client_ok = airprint_http_stream_begin(h, type, headers) == 0;
     pthread_mutex_lock(&s_lock);
     while (client_ok) {
         while (S.rpos == S.wpos && S.producing)

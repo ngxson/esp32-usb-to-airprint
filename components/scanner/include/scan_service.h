@@ -43,6 +43,7 @@ typedef struct {
     int (*protocol)(void *ctx);         // PRINTER_SCANNER_* of the attached device, asked
                                         // for each scan; NULL = PRINTER_SCANNER_PIXMA
     void (*state)(void *ctx, bool scanning);    // e.g. LED
+    void (*kept)(const char *id, const uint8_t *jpeg, size_t len);
     const char *make_model;             // eSCL MakeAndModel, e.g. "Canon MG2500 series"
     const char *uuid;                   // eSCL UUID (the printer's, so clients pair them)
     void *ctx;

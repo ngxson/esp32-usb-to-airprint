@@ -10,15 +10,16 @@
   import ScannerView from './views/ScannerView.svelte';
   import FilesView from './views/FilesView.svelte';
   import ProcessView from './views/ProcessView.svelte';
+  import SettingsView from './views/SettingsView.svelte';
   import { connect, visiblePrinters } from './lib/device.svelte';
   import { loadFiles } from './lib/files.svelte';
   import { loadWork } from './lib/process.svelte';
   import { initScanSync } from './lib/scan.svelte';
   import { ui } from './lib/ui.svelte';
 
-  const ROUTES = ['printer', 'scanner', 'files', 'process'] as const;
+  const ROUTES = ['printer', 'scanner', 'files', 'process', 'settings'] as const;
   type Route = (typeof ROUTES)[number];
-  const TITLES: Record<Route, string> = { printer: 'Printer', scanner: 'Scanner', files: 'Files', process: 'Process' };
+  const TITLES: Record<Route, string> = { printer: 'Printer', scanner: 'Scanner', files: 'Files', process: 'Process', settings: 'Settings' };
 
   let hash = $state(location.hash);
   let narrow = $state(false);
@@ -67,6 +68,8 @@
           <ScannerView />
         {:else if current === 'files'}
           <FilesView />
+        {:else if current === 'settings'}
+          <SettingsView />
         {:else}
           <ProcessView />
         {/if}

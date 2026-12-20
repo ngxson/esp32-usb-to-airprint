@@ -1,5 +1,6 @@
 <script lang="ts">
   import Printer from '@lucide/svelte/icons/printer';
+  import Settings from '@lucide/svelte/icons/settings';
   import ScanLine from '@lucide/svelte/icons/scan-line';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import Layers from '@lucide/svelte/icons/layers';
@@ -49,6 +50,11 @@
       line: work.items.length ? `${work.items.length} page${work.items.length === 1 ? '' : 's'}` : 'Empty',
       desc: 'Rotate, crop, ID card copies, PDF',
     },
+    ...(device.dav ? [{
+      id: 'settings', label: 'Settings', icon: Settings, desc: 'WebDAV uploads',
+      line: device.dav.busy ? 'Uploading…' : device.dav.last && (device.dav.last < 200 || device.dav.last >= 300)
+        ? 'WebDAV upload failed' : device.dav.auto ? 'Auto upload on' : 'WebDAV',
+    }] : []),
   ]);
 
   const tone = $derived.by(() => {

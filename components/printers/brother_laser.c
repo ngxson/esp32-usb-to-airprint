@@ -1,4 +1,4 @@
-// Brother host-based monochrome lasers (brother_hbp.h): the HL-2140 series.
+// Brother host-based monochrome lasers (brother_hbp.h): HL-2140 and HL-L2300D
 // Pages are printed at 600 dpi: a 300 dpi page (the web UI's draft mode,
 // AirPrint clients that pick the lowest resolution) has its pixels doubled,
 // since 300 dpi mode is not reliable on these printers (brlaser lists it
@@ -48,11 +48,18 @@ static const uint8_t CLUSTER[8][8] = {
 };
 
 typedef struct {
+    const char *paper[4];
+    int origin, max_width;
+    bool invert_screen;
+} brother_model_t;
+
+typedef struct {
     printer_io_t io;
     hbp_job_t hbp;
     uint8_t thresh[8][8];
     int scale;              // output pixels per source pixel (2 at 300 dpi)
     int shift;              // log2(scale)
+    int origin, gray_bias;
     int ink_x0, ink_x1;     // the inked span of the source line in gray
     int width, height;      // paper at 600 dpi
     int bytes;
@@ -72,7 +79,19 @@ static const printer_paper_t PAPERS[] = {
     {"A4", "iso_a4_210x297mm", 21000, 29700},
     {"Letter", "na_letter_8.5x11in", 21590, 27940},
 };
-static const char *const PJL_PAPER[] = {"A4", "LETTER"};
+static const brother_model_t HL2140 = {.paper = {"A4", "LETTER"}, .max_width = MAX_LINE_DOTS};
+
+static const printer_paper_t L2300D_PAPERS[] = {
+    {"Letter", "na_letter_8.5x11in", 21590, 27940},
+    {"A4", "iso_a4_210x297mm", 21000, 29700},
+    {"Legal", "na_legal_8.5x14in", 21590, 35560},
+    {"A5", "iso_a5_148x210mm", 14800, 21000},
+};
+// the HL-L2300D starts 5 mm from the left and top of the sheet
+#define L2300D_ORIGIN 500
+static const brother_model_t L2300D = {
+    .paper = {"LETTER", "A4", "LEGAL", "A5"}, .origin = L2300D_ORIGIN, .invert_screen = true,
+};
 
 static int spool_flush(brother_job_t *j)
 {
@@ -120,17 +139,19 @@ static void *job_begin(const printer_driver_t *d, const printer_io_t *io, int dp
     j->io = *io;
     j->scale = OUT_DPI / dpi;
     j->shift = j->scale == 2;
-    // paper size at 600 dpi (A4 4960 x 7015, Letter 5100 x 6600)
-    j->width = (int)((long)d->papers[paper].width * OUT_DPI / 2540);
-    if (j->width > MAX_LINE_DOTS)
-        j->width = MAX_LINE_DOTS;
-    j->height = (int)((long)d->papers[paper].height * OUT_DPI / 2540);
+    const brother_model_t *model = d->model;
+    j->origin = model->origin * OUT_DPI / 2540;
+    j->gray_bias = model->invert_screen ? 0 : 128;
+    j->width = (int)((long)d->papers[paper].width * OUT_DPI / 2540) - j->origin;
+    if (model->max_width && j->width > model->max_width)
+        j->width = model->max_width;
+    j->height = (int)((long)d->papers[paper].height * OUT_DPI / 2540) - j->origin;
     j->bytes = (j->width + 7) / 8;
     for (int y = 0; y < 8; y++)
         for (int x = 0; x < 8; x++)
-            j->thresh[y][x] = (uint8_t)((2 * CLUSTER[y][x] + 1) * 255 / 128);  // 1..253
+            j->thresh[y][x] = model->invert_screen ? 253 - 4 * CLUSTER[y][x] : (2 * CLUSTER[y][x] + 1) * 255 / 128;
     j->bits = malloc(j->bytes);
-    if (!j->bits || hbp_job_init(&j->hbp, sink, j, "AirPrint", OUT_DPI, PJL_PAPER[paper])) {
+    if (!j->bits || hbp_job_init(&j->hbp, sink, j, "AirPrint", OUT_DPI, model->paper[paper])) {
         free(j->bits);
         free(j);
         return NULL;
@@ -161,13 +182,15 @@ static int emit_line(brother_job_t *j, bool inked)
         return hbp_page_line(&j->hbp, NULL);
     const uint8_t *t = j->thresh[j->out_y & 7];
     // only the inked span of the line (white pixels never get toner)
-    int x0 = j->ink_x0 << j->shift, x1 = j->ink_x1 << j->shift;
+    int x0 = (j->ink_x0 << j->shift) - j->origin, x1 = (j->ink_x1 << j->shift) - j->origin;
+    if (x0 < 0)
+        x0 = 0;
     if (x1 > j->width)
         x1 = j->width;
     memset(j->bits, 0, j->bytes);
     bool any = false;
     for (int x = x0; x < x1; x++) {
-        uint8_t d = j->gray[x >> j->shift];
+        uint8_t d = j->gray[(x + j->origin) >> j->shift];
         if (d > t[x & 7]) {     // thresholds are 1..253: d = 0 never inks
             j->bits[x >> 3] |= 0x80 >> (x & 7);
             any = true;
@@ -180,11 +203,16 @@ static int emit_line(brother_job_t *j, bool inked)
 static int page_line(void *job, int y, const uint8_t *px)
 {
     brother_job_t *j = job;
+    int first = y * j->scale - j->origin;
+    if (first + j->scale <= 0 || first >= j->height)
+        return 0;
     bool inked = false;
     if (px) {
         int x0 = -1, x1 = 0;
         for (int x = 0; x < j->src_w; x++) {
-            int g = j->bytes_pp == 3 ? (77 * px[3 * x] + 150 * px[3 * x + 1] + 29 * px[3 * x + 2] + 128) >> 8 : px[x];
+            int g = j->bytes_pp == 3
+                ? (77 * px[3 * x] + 150 * px[3 * x + 1] + 29 * px[3 * x + 2] + j->gray_bias) >> 8
+                : px[x];
             j->gray[x] = (uint8_t)(255 - g);
             if (g != 255) {
                 if (x0 < 0)
@@ -197,12 +225,12 @@ static int page_line(void *job, int y, const uint8_t *px)
         j->ink_x1 = x1;
     }
     // source lines arrive in order; a gap is white
-    while (j->out_y < y * j->scale && j->out_y < j->height) {
+    while (j->out_y < first) {
         if (emit_line(j, false))
             return -1;
         j->out_y++;
     }
-    for (int k = 0; k < j->scale && j->out_y < j->height; k++) {
+    while (j->out_y < first + j->scale && j->out_y < j->height) {
         if (emit_line(j, inked))
             return -1;
         j->out_y++;
@@ -341,6 +369,7 @@ const printer_driver_t brother_hl2140_driver = {
     .resolutions = {300, 600},
     .nresolutions = 2,
     .papers = PAPERS,
+    .model = &HL2140,
     .npapers = 2,
     .margin_left = 282,
     .margin_right = 593,    // lines stop at 4960 dots: Letter loses 5.93 mm on the right (A4 0.3 mm)
@@ -354,4 +383,71 @@ const printer_driver_t brother_hl2140_driver = {
     .job_abort = job_abort,
     .job_stats = job_stats,
     .test_page = test_page,
+};
+
+static int l2300d_test_page(const printer_driver_t *d, const printer_io_t *io, int dpi, const char *label)
+{
+    brother_job_t *j = job_begin(d, io, dpi, 0, PRINTER_SIDES_ONE);
+    if (!j)
+        return -1;
+    int w = (j->width + j->origin) / j->scale, h = (j->height + j->origin) / j->scale;
+    int m = dpi * 100 / 254, t = dpi / 100 + 1;
+    uint8_t *px = malloc(w);
+    int ret = px ? page_begin(j, w, h, 1) : -1;
+    for (int y = 0; y < h && !ret; y++) {
+        memset(px, 255, w);
+        if (y >= m && y < h - m) {
+            bool frame_row = y < m + t || y >= h - m - t;
+            for (int x = m; x < w - m; x++)
+                if (frame_row || x < m + t || x >= w - m - t)
+                    px[x] = 0;
+        }
+        int ry = y - 2 * m;
+        if (ry >= 0 && ry < h / 8) {
+            for (int x = 2 * m; x < w - 2 * m; x++)
+                px[x] = (uint8_t)(255 * (x - 2 * m) / (w - 4 * m));
+        } else if (ry >= h / 8 + m && ry < h / 4 + m) {
+            for (int x = 2 * m; x < w / 2; x++)
+                px[x] = (((x - 2 * m) / (m / 2) + (ry - h / 8 - m) / (m / 2)) & 1) ? 0 : 255;
+            for (int x = w / 2 + m; x < w - 2 * m; x++) {
+                int dx = x - w / 2 - m;
+                px[x] = dx % (dpi / 10) < 1 + dx / (dpi / 2) % 4 ? 0 : 255;
+            }
+        }
+        ret = page_line(j, y, px);
+        if ((y & 63) == 63 && io->progress)
+            io->progress(io->ctx, y + 1, h);
+    }
+    free(px);
+    if (ret || page_end(j)) {
+        job_abort(j);
+        return -1;
+    }
+    return job_end(j);
+}
+
+const printer_driver_t brother_hl_l2300d_driver = {
+    .id = "brother-hl-l2300d",
+    .make_model = "Brother HL-L2300D series",
+    .usb_mfg = "Brother",
+    .usb_mdl = "HL-L2300D series",
+    .usb_vid = 0x04f9,
+    .usb_pid = 0x0061,
+    .resolutions = {300, 600},
+    .nresolutions = 2,
+    .papers = L2300D_PAPERS,
+    .npapers = 4,
+    .model = &L2300D,
+    .margin_left = L2300D_ORIGIN,
+    .margin_top = L2300D_ORIGIN,
+    .margin_right = 423,
+    .margin_bottom = 423,
+    .job_begin = job_begin,
+    .page_begin = page_begin,
+    .page_line = page_line,
+    .page_end = page_end,
+    .job_end = job_end,
+    .job_abort = job_abort,
+    .job_stats = job_stats,
+    .test_page = l2300d_test_page,
 };

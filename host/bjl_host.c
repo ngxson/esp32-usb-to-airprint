@@ -478,6 +478,43 @@ static uint32_t rng(void)
 // the Brother line coding decoded back, for every kind of line
 static void hbp_selftest(void)
 {
+    const printer_driver_t *d = printer_driver_find("brother-hl-l2300d");
+    CHECK(d && d == printer_driver_match(0x04f9, 0x0061, ""), "HL-L2300D USB id");
+    // check the first dot and blank padding after a short page
+    for (int dpi = 300; d && dpi <= 600; dpi *= 2) {
+        mem_t got = {0}, want = {0};
+        printer_io_t io = {.write = mem_sink, .ctx = &got};
+        void *job = d->job_begin(d, &io, dpi, 0, PRINTER_SIDES_ONE);
+        CHECK(job != NULL, "HL-L2300D job at %d dpi", dpi);
+        if (!job)
+            continue;
+        int origin = dpi == 300 ? 59 : 118;
+        uint8_t line[120] = {0};
+        line[origin + 1] = 255;
+        CHECK(!d->page_begin(job, origin + 2, origin + 1, 1) &&
+              !d->page_line(job, origin - 1, line) && !d->page_line(job, origin, line) &&
+              !d->page_end(job), "HL-L2300D short page at %d dpi", dpi);
+        CHECK(!d->job_end(job), "HL-L2300D job end");
+
+        hbp_job_t ref;
+        uint8_t dots[623] = {dpi == 300 ? 0xc0 : 0x80};
+        CHECK(!hbp_job_init(&ref, mem_sink, &want, "AirPrint", 600, "LETTER"), "HL-L2300D reference");
+        hbp_page_begin(&ref, sizeof(dots));
+        for (int y = 0; y < 6600 - 118; y++)
+            hbp_page_line(&ref, y < 600 / dpi ? dots : NULL);
+        hbp_page_end(&ref);
+        hbp_job_end(&ref);
+        CHECK(got.len && got.len == want.len && !memcmp(got.buf, want.buf, got.len),
+              "HL-L2300D origin and padding at %d dpi", dpi);
+        free(got.buf);
+        free(want.buf);
+
+        uint32_t crc = 0, expected = dpi == 300 ? 0x184ba7de : 0xd88060ab;
+        printer_io_t test_io = {.write = crc_write, .ctx = &crc};
+        CHECK(!d->test_page(d, &test_io, dpi, TESTPAGE_DRYRUN_INFO) && crc == expected,
+              "HL-L2300D test page at %d dpi: crc32 %08x, expected %08x", dpi, (unsigned)crc, (unsigned)expected);
+    }
+
     enum { N = 638 };
     static uint8_t prev[N], line[N], dec[N], enc[2 * HBP_MAX_LINE_BYTES + 64];
     for (int t = 0; t < 4000; t++) {
@@ -1234,11 +1271,13 @@ static int cmd_selftest(void)
 
     // each Canon driver's test page (what the firmware's button prints) is
     // the stream of the test page job above for its model, byte for byte
-    CHECK(printer_driver_find("canon-mg2500"), "canon-mg2500 driver");
+    const printer_driver_t *pixma = printer_driver_find("canon-mg2500");
+    CHECK(pixma, "canon-mg2500 driver");
     for (int k = 0; printer_drivers[k]; k++) {
         const printer_driver_t *d = printer_drivers[k];
-        if (!d->model)
+        if (!pixma || d->job_begin != pixma->job_begin)
             continue;   // not a canon_bjl printer (canon_ufr2.c: ufr2_host)
+        CHECK(d->model, "%s: BJL model", d->id);
         CHECK(d->test_page, "%s: test page", d->id);
         for (int i = 0; d->test_page && d->model && i < d->nresolutions; i++) {
             int dpi = d->resolutions[i];

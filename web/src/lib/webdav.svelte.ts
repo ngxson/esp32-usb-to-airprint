@@ -25,11 +25,12 @@ export function upload(files: StoredFile[], automatic = false) {
   return queue;
 }
 
-async function sendScan(body: Blob) {
+async function sendScan(body: Blob, progress: string) {
   const deadline = Date.now() + 30 * 60 * 1000;
   for (;;) {
     try {
       await dav();
+      batch.progress = progress;
       await dav('/scan', body);
       return;
     } catch (e) {
@@ -48,7 +49,7 @@ async function send(files: StoredFile[], automatic: boolean) {
       const name = new TextEncoder().encode(file.name);
       if (!name.length || name.length > 255) throw new Error('Use a filename of 1–255 bytes.');
       const body = new Blob([new Uint8Array([name.length]), name, file.blob]);
-      if (automatic) await sendScan(body);
+      if (automatic) await sendScan(body, batch.progress);
       else await dav('/upload', body);
       done++;
     }

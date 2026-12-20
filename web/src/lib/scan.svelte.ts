@@ -157,6 +157,7 @@ export async function startStream(paper: ScanPaper, dpi: number): Promise<Stored
   scanUi.error = '';
   streamAbort = new AbortController();
   scanUi.streaming = true;
+  scanUi.lastFile = null;
   const parts: BlobPart[] = [];
   let got = 0;
   try {
@@ -178,20 +179,26 @@ export async function startStream(paper: ScanPaper, dpi: number): Promise<Stored
     }
     setPreview(parts, id);
     const scanId = r.headers.get('X-Scan-Id');
-    if (device.scan?.id === scanId && device.scan.state === 'canceled') return null;
-    const result = device.dav?.auto && scanId
-      ? fetch(`/scan/status?id=${encodeURIComponent(scanId)}`, { cache: 'no-store' }).then(res => res.json()).catch(() => null)
+    const result = scanId
+      ? await fetch(`/scan/status?id=${encodeURIComponent(scanId)}`, { cache: 'no-store' })
+          .then(res => res.ok ? res.json() : null).catch(() => null)
       : null;
-    const f = await addFile({ name: scanName(), blob: new Blob(parts, { type: 'image/jpeg' }), source: 'scan' });
-    if (result) {
-      void result.then(st => {
-        if (st?.id === scanId && st.state === 'done')
-          void upload([{ ...f, name: `scan-${scanId}.jpg` }], true);
-        else toast('Could not confirm scan completion. WebDAV upload skipped.', 'error');
-      });
+    const confirmed = scanId && result?.id === scanId ? result.state : null;
+    const state = confirmed ?? (device.scan?.id === scanId ? device.scan.state : null);
+    if (state === 'canceled' || state === 'failed') {
+      if (scanUi.previewId === id) {
+        URL.revokeObjectURL(scanUi.preview);
+        scanUi.preview = '';
+      }
+      return null;
     }
+    const f = await addFile({ name: scanName(), blob: new Blob(parts, { type: 'image/jpeg' }), source: 'scan' });
     scanUi.lastFile = f;
     toast('Scan saved to Files', 'ok');
+    if (device.dav?.auto) {
+      if (confirmed === 'done') void upload([{ ...f, name: `scan-${scanId}.jpg` }], true);
+      else toast('Could not confirm scan completion. WebDAV upload skipped.', 'error');
+    }
     return f;
   } catch (e) {
     if ((e as Error).name !== 'AbortError') scanUi.error = (e as Error).message;

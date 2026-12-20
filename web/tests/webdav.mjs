@@ -122,8 +122,13 @@ try {
   assert.equal(await settings.locator('fieldset :enabled').count(), 0);
   const busy = scanner.waitForResponse(r => r.url() === api && r.status() === 409, { timeout: 25000 });
   const stream = scanner.waitForResponse(r => r.url().includes('/scan/stream.jpg'));
+  await scanner.route(`${api}/scan`, async route => {
+    await scanner.getByRole('button', { name: 'Uploading 1/1' }).waitFor({ timeout: 5000 });
+    await route.continue();
+  }, { times: 1 });
   await scanner.getByRole('button', { name: 'Scan', exact: true }).click();
   await busy;
+  await scanner.getByRole('button', { name: 'Waiting for WebDAV' }).waitFor({ timeout: 5000 });
   events.emit('release');
   assert.equal((await manual).status, 200);
   await scanner.getByText('Uploaded 1 to WebDAV').waitFor({ timeout: 25000 });
@@ -138,6 +143,24 @@ try {
   assert.equal((await fetch(`${base}/scan/status?id=unknown`)).status, 404);
   assert.equal((await fetch(api, { method: 'POST', headers, body: `${url}\nalex\n\nMy scans/2026\n0` })).status, 200);
   assert.equal((await fetch(`${api}/scan`, { method: 'POST', headers, body })).status, 403);
+  const recent = scanner.locator('.recent .thumb');
+  const saved = await recent.count();
+  const start = scanner.getByRole('button', { name: 'Scan', exact: true });
+  for (const state of ['canceled', 'failed', 'unavailable']) {
+    const id = `fixture-${state}`;
+    await scanner.route('**/scan/stream.jpg*', route => route.fulfill({
+      contentType: 'image/jpeg', headers: { 'X-Scan-Id': id }, body: jpeg,
+    }), { times: 1 });
+    const status = `${base}/scan/status?id=${id}`;
+    await scanner.route(status, route => route.fulfill(state === 'unavailable'
+      ? { status: 404 } : { json: { id, state } }), { times: 1 });
+    const checked = scanner.waitForResponse(status, { timeout: 5000 });
+    await start.click();
+    await checked;
+    await start.waitFor({ timeout: 5000 });
+    assert.equal(await recent.count(), saved + Number(state === 'unavailable'));
+  }
+  assert.equal(received.length, 6);
   for (const r of received) {
     assert.equal(r.method, 'PUT');
     assert.equal(r.headers.authorization, `Basic ${Buffer.from('alex:fixture').toString('base64')}`);

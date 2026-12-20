@@ -508,6 +508,11 @@ static void hbp_selftest(void)
               "HL-L2300D origin and padding at %d dpi", dpi);
         free(got.buf);
         free(want.buf);
+
+        uint32_t crc = 0, expected = dpi == 300 ? 0x184ba7de : 0xd88060ab;
+        printer_io_t test_io = {.write = crc_write, .ctx = &crc};
+        CHECK(!d->test_page(d, &test_io, dpi, TESTPAGE_DRYRUN_INFO) && crc == expected,
+              "HL-L2300D test page at %d dpi: crc32 %08x, expected %08x", dpi, (unsigned)crc, (unsigned)expected);
     }
 
     enum { N = 638 };

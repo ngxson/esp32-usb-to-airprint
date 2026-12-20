@@ -387,11 +387,11 @@ const printer_driver_t brother_hl2140_driver = {
 
 static int l2300d_test_page(const printer_driver_t *d, const printer_io_t *io, int dpi, const char *label)
 {
-    brother_job_t *j = job_begin(d, io, OUT_DPI, 0, PRINTER_SIDES_ONE);
+    brother_job_t *j = job_begin(d, io, dpi, 0, PRINTER_SIDES_ONE);
     if (!j)
         return -1;
-    int w = j->width + j->origin, h = j->height + j->origin;
-    int m = OUT_DPI * 100 / 254, t = OUT_DPI / 100 + 1;
+    int w = (j->width + j->origin) / j->scale, h = (j->height + j->origin) / j->scale;
+    int m = dpi * 100 / 254, t = dpi / 100 + 1;
     uint8_t *px = malloc(w);
     int ret = px ? page_begin(j, w, h, 1) : -1;
     for (int y = 0; y < h && !ret; y++) {
@@ -411,7 +411,7 @@ static int l2300d_test_page(const printer_driver_t *d, const printer_io_t *io, i
                 px[x] = (((x - 2 * m) / (m / 2) + (ry - h / 8 - m) / (m / 2)) & 1) ? 0 : 255;
             for (int x = w / 2 + m; x < w - 2 * m; x++) {
                 int dx = x - w / 2 - m;
-                px[x] = dx % (OUT_DPI / 10) < 1 + dx / (OUT_DPI / 2) % 4 ? 0 : 255;
+                px[x] = dx % (dpi / 10) < 1 + dx / (dpi / 2) % 4 ? 0 : 255;
             }
         }
         ret = page_line(j, y, px);

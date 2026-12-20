@@ -19,6 +19,7 @@
 #ifdef CONFIG_ESPTOOLPY_FLASHSIZE_4MB
 void webdav_init(const char *url, const char *user, const char *password, const char *folder, const char *automatic) {}
 void webdav_kept(const char *id, const uint8_t *jpeg, size_t len) {}
+bool webdav_busy(void) { return false; }
 bool webdav_http(airprint_http_t *h, const char *method, const char *path) { return false; }
 #else
 
@@ -44,6 +45,14 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t state_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool enabled, automatic, busy;
 static int last;
+
+bool webdav_busy(void)
+{
+    pthread_mutex_lock(&state_lock);
+    bool uploading = busy;
+    pthread_mutex_unlock(&state_lock);
+    return uploading;
+}
 
 static int state(void *ctx, char *buf, size_t n)
 {
@@ -367,7 +376,8 @@ invalid:
 
 bool webdav_http(airprint_http_t *h, const char *method, const char *path)
 {
-    bool file = !strcmp(path, "/api/webdav/upload");
+    bool scan = !strcmp(path, "/api/webdav/scan");
+    bool file = scan || !strcmp(path, "/api/webdav/upload");
     if (!file && strcmp(path, "/api/webdav"))
         return false;
     int64_t n = airprint_http_webdav_length(h);
@@ -379,7 +389,10 @@ bool webdav_http(airprint_http_t *h, const char *method, const char *path)
     else if (pthread_mutex_trylock(&lock))
         reply(h, "409 Conflict", "WebDAV busy");
     else {
-        handle(h, file, get, n);
+        if (scan && !cfg.automatic)
+            reply(h, "403 Forbidden", "Automatic uploads are disabled");
+        else
+            handle(h, file, get, n);
         pthread_mutex_unlock(&lock);
     }
     return true;

@@ -13,6 +13,10 @@ const server = createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   received.push({ url: req.url, headers: req.headers, method: req.method, data: Buffer.concat(chunks) });
+  if (req.url.endsWith('/hold.jpg')) {
+    events.emit('held');
+    await once(events, 'release', { signal: AbortSignal.timeout(30000) });
+  }
   res.writeHead(received.length === 4 ? 412 : 201).end();
   events.emit('uploaded');
 });
@@ -107,11 +111,33 @@ try {
   await scanner.goto(`${base}/#/scanner`);
   await scanner.getByRole('button', { name: 'ID card' }).click();
   await scanner.getByRole('button', { name: '600 dpi' }).click();
+  const held = once(events, 'held', { signal: AbortSignal.timeout(5000) });
+  const manual = fetch(`${api}/upload`, { method: 'POST', headers,
+    body: Buffer.concat([Buffer.of(8), Buffer.from('hold.jpg'), jpeg]) });
+  await held;
+  const settings = await browser.newPage();
+  await settings.goto(`${base}/#/settings`);
+  const retry = settings.getByRole('button', { name: 'Retry' });
+  await retry.waitFor({ timeout: 5000 });
+  assert.equal(await settings.locator('fieldset :enabled').count(), 0);
+  const busy = scanner.waitForResponse(r => r.url() === api && r.status() === 409, { timeout: 25000 });
   const stream = scanner.waitForResponse(r => r.url().includes('/scan/stream.jpg'));
   await scanner.getByRole('button', { name: 'Scan', exact: true }).click();
+  await busy;
+  events.emit('release');
+  assert.equal((await manual).status, 200);
   await scanner.getByText('Uploaded 1 to WebDAV').waitFor({ timeout: 25000 });
-  assert.equal(received.length, 5);
-  assert.deepEqual(received[4].data, await (await stream).body());
+  assert.equal(received.length, 6);
+  assert.deepEqual(received[5].data, await (await stream).body());
+  await retry.click();
+  await settings.getByRole('button', { name: 'Remove credentials' }).waitFor({ timeout: 5000 });
+  assert.equal(await settings.getByLabel('Username').inputValue(), 'alex');
+  await settings.close();
+  const oldId = scan.headers.get('x-scan-id');
+  assert.deepEqual(await (await fetch(`${base}/scan/status?id=${oldId}`)).json(), { id: oldId, state: 'done' });
+  assert.equal((await fetch(`${base}/scan/status?id=unknown`)).status, 404);
+  assert.equal((await fetch(api, { method: 'POST', headers, body: `${url}\nalex\n\nMy scans/2026\n0` })).status, 200);
+  assert.equal((await fetch(`${api}/scan`, { method: 'POST', headers, body })).status, 403);
   for (const r of received) {
     assert.equal(r.method, 'PUT');
     assert.equal(r.headers.authorization, `Basic ${Buffer.from('alex:fixture').toString('base64')}`);

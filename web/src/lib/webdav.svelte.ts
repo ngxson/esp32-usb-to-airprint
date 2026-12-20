@@ -1,6 +1,8 @@
 import { toast } from './ui.svelte';
 import type { StoredFile } from './files.svelte';
 
+class Busy extends Error {}
+
 export async function dav(path = '', body?: BodyInit) {
   const res = await fetch('/api/webdav' + path, {
     method: body === undefined ? 'GET' : 'POST',
@@ -9,24 +11,45 @@ export async function dav(path = '', body?: BodyInit) {
     body,
   });
   const text = await res.text();
+  if (res.status === 409 && text === 'WebDAV busy') throw new Busy(text);
   if (!res.ok) throw new Error(text || `HTTP ${res.status}`);
   return text;
 }
 
 export const batch = $state({ progress: '' });
 
-export async function upload(files: StoredFile[]) {
-  if (batch.progress) {
-    toast('WebDAV busy. Try again from Files.', 'error');
-    return;
+let queue = Promise.resolve();
+
+export function upload(files: StoredFile[], automatic = false) {
+  queue = queue.then(() => send(files, automatic));
+  return queue;
+}
+
+async function sendScan(body: Blob) {
+  const deadline = Date.now() + 30 * 60 * 1000;
+  for (;;) {
+    try {
+      await dav();
+      await dav('/scan', body);
+      return;
+    } catch (e) {
+      if (!(e instanceof Busy) || Date.now() >= deadline) throw e;
+      batch.progress = 'Waiting for WebDAV';
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
   }
+}
+
+async function send(files: StoredFile[], automatic: boolean) {
   let done = 0;
   try {
     for (const file of files) {
       batch.progress = `Uploading ${done + 1}/${files.length}`;
       const name = new TextEncoder().encode(file.name);
       if (!name.length || name.length > 255) throw new Error('Use a filename of 1–255 bytes.');
-      await dav('/upload', new Blob([new Uint8Array([name.length]), name, file.blob]));
+      const body = new Blob([new Uint8Array([name.length]), name, file.blob]);
+      if (automatic) await sendScan(body);
+      else await dav('/upload', body);
       done++;
     }
     toast(`Uploaded ${done} to WebDAV`, 'ok');

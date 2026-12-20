@@ -33,6 +33,7 @@
 #include "sdkconfig.h"
 #include "status_led.h"
 #include "usb_printer.h"
+#include "webdav.h"
 #include "wifi.h"
 
 static const char *TAG = "main";
@@ -254,6 +255,8 @@ static volatile bool s_debug_server_up;
 
 static bool device_busy(void)
 {
+    if (webdav_busy())
+        return true;
     for (int i = 0; i < USB_PRINTER_SLOTS; i++)
         if (usb_printer_job_active(i))
             return true;

@@ -16,7 +16,9 @@
   const identity = $derived(`${url}\n${user}`);
   const last = $derived(device.dav?.last);
 
-  onMount(() => {
+  function load() {
+    pending = true;
+    error = '';
     dav().then(text => {
       const [u, login, path, flag, managed] = text.split('\n');
       locked = managed === '1';
@@ -26,7 +28,8 @@
       auto = flag === '1';
       saved = u ? `${u}\n${login}` : '';
     }).catch(e => error = e.message).finally(() => pending = false);
-  });
+  }
+  onMount(load);
 
   async function save(clear = false) {
     if (locked || pending) return;
@@ -72,6 +75,7 @@
     </div>
   </fieldset>
   {#if error}<p class="err">{error}</p>{/if}
+  {#if error && locked && !pending}<button class="btn" type="button" onclick={load}>Retry</button>{/if}
   {#if device.dav?.busy}Uploading…
   {:else if last}<p>Last upload: {last < 0 ? 'connection failed' : last === 412 ? 'file already exists' : `HTTP ${last}`}</p>{/if}
 </form>

@@ -19,6 +19,7 @@ mkdir -p $OUT
 OUT=$(cd $OUT && pwd)
 
 echo "== host unit tests"
+python3 tools/test_paced_esptool.py
 make -C host -s
 host/bjl_host selftest
 host/airprint_jobs_test

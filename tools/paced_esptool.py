@@ -18,11 +18,15 @@ original_write = serial.Serial.write
 
 def paced_write(port, data):
     written = 0
-    for offset in range(0, len(data), 64):
-        part = data[offset:offset + 64]
-        written += original_write(port, part)
-        port.flush()
-        time.sleep(len(part) * 10 / port.baudrate)
+    while written < len(data):
+        end = min(written + 64, len(data))
+        while written < end:
+            count = original_write(port, data[written:end])
+            if count <= 0:
+                raise serial.SerialTimeoutException("serial write made no progress")
+            written += count
+            port.flush()
+            time.sleep(count * 10 / port.baudrate)
     return written
 
 

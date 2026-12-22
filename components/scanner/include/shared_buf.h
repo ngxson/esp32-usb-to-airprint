@@ -25,6 +25,7 @@ size_t sbuf_size(void);
 uint8_t *sbuf_acquire(sbuf_user_t user, size_t *size);
 // Ends the write access; content_len bytes stay readable as `user`'s content.
 void sbuf_release(sbuf_user_t user, size_t content_len);
+const uint8_t *sbuf_release_and_read(sbuf_user_t user, size_t content_len);
 
 // Read access to `user`'s content (blocks writers until sbuf_read_end).
 // NULL if the buffer holds nothing from this user.

@@ -1,0 +1,49 @@
+name: Commit authors
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: No AI co-authors
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check every new commit
+        shell: python
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          import os
+          import re
+          import subprocess
+          import sys
+
+          base, head = os.environ["BASE"], os.environ["HEAD_SHA"]
+          revisions = head if base == "0" * 40 else f"{base}..{head}"
+          commits = subprocess.check_output(
+              ["git", "log", "-z", "--format=%H%n%B", revisions]
+          ).decode(errors="replace")
+          trailer = re.compile(r"^[ \t]*co-authored-by[ \t]*:[ \t]*(.*)$", re.I | re.M)
+          ai = re.compile(
+              r"\b(claude|anthropic|codex|openai|chatgpt|copilot|gemini|cursor|"
+              r"aider|opencode|windsurf|ai assistant|ai agent)\b|devin\[bot\]",
+              re.I,
+          )
+          failed = False
+          for commit in commits.split("\0"):
+              sha, _, message = commit.partition("\n")
+              if any(ai.search(value) for value in trailer.findall(message)):
+                  print(f"::error::{sha}: remove the AI Co-authored-by trailer before merging.")
+                  failed = True
+          sys.exit(failed)

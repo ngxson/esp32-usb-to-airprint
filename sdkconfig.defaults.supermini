@@ -1,0 +1,32 @@
+# Added to sdkconfig.defaults for the supermini env only (platformio.ini).
+# ESP32-S3 Super Mini: ESP32-S3FH4R2, 4 MB flash and 2 MB quad PSRAM in the
+# package, WS2812 on GPIO48, BOOT on GPIO0, the USB-C port on the native USB
+# (the printer plugs in there through a USB-C OTG adapter).
+
+# 4 MB flash
+# CONFIG_ESPTOOLPY_FLASHSIZE_16MB is not set
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_4mb.csv"
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# 2 MB quad PSRAM (not octal). The shared scan buffer takes all of it but
+# 512 KB: about 1.4 MB, enough for kept 150 dpi scans; 600 dpi is streamed
+# CONFIG_SPIRAM_MODE_OCT is not set
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC=y
+
+# Status screen on pins the Super Mini breaks out (GPIO41/42 are not)
+CONFIG_OLED_SDA_GPIO=8
+CONFIG_OLED_SCL_GPIO=9
+
+# A hub between the board and the printer (the hub also powers the board):
+# without this the board only sees the hub
+CONFIG_USB_HOST_HUBS_SUPPORTED=y
+
+# Two printers on 2 MB of PSRAM and the S3's internal RAM: the WiFi and lwIP
+# buffers go to PSRAM, and a print socket's receive window is 8 segments
+# (a job is paced by full-speed USB, not WiFi; 32 KB windows held about 36 KB
+# of internal RAM per running job)
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_LWIP_TCP_WND_DEFAULT=11520
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=12

@@ -21,6 +21,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 QEMU=${QEMU_XTENSA:-qemu-system-xtensa}
 PY=~/.platformio/penv/bin/python
+# PlatformIO installed some other way (Homebrew, pipx): ask it which Python
+# runs it (its launcher's first line need not name it: #!/bin/sh for a path
+# with spaces)
+[ -x "$PY" ] || PY=$(pio system info --json-output |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["python_exe"]["value"])')
 ESPTOOL=~/.platformio/packages/tool-esptoolpy/esptool.py
 B=.pio/build/qemu
 OUT=$(mktemp -d)
@@ -29,7 +34,7 @@ pio run -e qemu >/dev/null
 make -C host -s
 # app offset = first app partition in partitions.csv
 APP_OFS=$(awk -F, '$2 ~ /app/ {gsub(/ /, "", $4); print $4; exit}' partitions.csv)
-$PY $ESPTOOL --chip esp32s3 merge_bin --fill-flash-size 16MB -o "$OUT/flash.bin" \
+"$PY" "$ESPTOOL" --chip esp32s3 merge_bin --fill-flash-size 16MB -o "$OUT/flash.bin" \
     --flash_mode dio --flash_freq 80m --flash_size 16MB \
     0x0 $B/bootloader.bin 0x8000 $B/partitions.bin $APP_OFS $B/firmware.bin >/dev/null
 
@@ -92,7 +97,7 @@ if grep -q "QEMU_SELFTEST ipp ready" "$OUT/serial.log"; then
     fi
     # (curl ends the endless event stream with a timeout error: keep its output only)
     events=$(curl -s -N -m 4 $W/events 2>/dev/null || true)
-    if curl -s -m 10 $W/api/state | python3 -c "import json,sys; s=json.load(sys.stdin); assert s['printer']['connected'] and 'scanner' in s['scan']" &&
+    if curl -s -m 10 $W/api/state | python3 -c "import json,sys; s=json.load(sys.stdin); assert s['printers'][0]['connected'] and 'scanner' in s['scan']" &&
        grep -q '^event: state' <<<"$events"; then
         echo "MATCH live state: /api/state and the /events stream"
     else
@@ -114,14 +119,14 @@ if grep -q "QEMU_SELFTEST ipp ready" "$OUT/serial.log"; then
     same "scan stream 150 dpi A4" "$OUT/esp150.jpg" "$OUT/ref150.jpg"
     curl -s -m 1800 -o "$OUT/esp300.jpg" "$S/stream.jpg?dpi=300&paper=letter" || true
     same "scan stream 300 dpi Letter (ring wraps)" "$OUT/esp300.jpg" "$OUT/ref300.jpg"
-    # the 48 KB buffer cannot hold a kept scan: it must fail cleanly
+    # the buffer cannot hold a kept scan: it must fail cleanly
     curl -s -m 10 -X POST "$S/last?paper=a4" >/dev/null || true
     for i in $(seq 1 900); do
         curl -s -m 10 "$S/status" | grep -q '"state":"scanning"' || break
         sleep 1
     done
     if curl -s -m 10 "$S/status" | grep -q "does not fit"; then
-        echo "MATCH scan kept 150 dpi: refused cleanly (does not fit in the 48 KB buffer)"
+        echo "MATCH scan kept 150 dpi: refused cleanly (does not fit in the buffer)"
     else
         echo "MISMATCH scan kept 150 dpi: $(curl -s -m 10 "$S/status")"; status=1
     fi

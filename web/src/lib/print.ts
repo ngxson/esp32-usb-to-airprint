@@ -3,18 +3,19 @@
 // device as an IPP Print-Job, which streams them straight to the printer.
 
 import { decodeResponse, printJobRequest, statusOk, statusText } from './ipp';
-import { paperPixels, place, type Fit, type Orientation, type PaperId } from './layout';
+import { paperPixels, place, type Fit, type Margins, type Orientation, type PaperId, type Sheet } from './layout';
 import type { Source } from './source';
 import { UrfLineEncoder, urfFileHeader, urfPageHeader } from './urf';
 
 export interface PrintOptions {
-  paper: PaperId;
+  paper: PaperId | Sheet;
+  margins?: Margins; // the printer's unprintable borders (default: the MG2500's)
   fit: Fit;
   orientation: Orientation;
   pages: number[]; // 0-based, in print order
   copies: number;
   gray: boolean;
-  dpi: 300 | 600;
+  dpi: number;
 }
 
 const BAND_PIXELS = 2_500_000; // per band canvas
@@ -35,7 +36,7 @@ export async function renderJob(src: Source, o: PrintOptions, progress: Progress
   let done = 0;
   for (const i of o.pages) {
     const ps = src.pages[i];
-    const pl = place(ps.w, ps.h, o.paper, o.fit, o.orientation);
+    const pl = place(ps.w, ps.h, o.paper, o.fit, o.orientation, o.margins);
     const top = Math.max(0, Math.floor(pl.y * k));
     const bottom = Math.min(H, Math.ceil((pl.y + pl.h) * k));
     const enc = new UrfLineEncoder(W, o.gray);
@@ -72,16 +73,17 @@ export interface SendResult {
 
 // POSTs the job; upload(fraction) follows the transfer, which runs at the
 // printer's pace (the server prints while it receives). Resolves when the
-// server is done with it.
+// server is done with it. path: the printer's IPP resource.
 export function sendJob(
   doc: Blob,
   name: string,
+  path: string,
   upload: (fraction: number) => void,
   signal: AbortSignal,
 ): Promise<SendResult> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/ipp/print');
+    xhr.open('POST', path);
     xhr.setRequestHeader('Content-Type', 'application/ipp');
     xhr.responseType = 'arraybuffer';
     xhr.upload.onprogress = (e) => e.lengthComputable && upload(e.loaded / e.total);
@@ -98,6 +100,6 @@ export function sendJob(
     xhr.onerror = () => reject(new Error('the connection to the printer was lost'));
     xhr.onabort = () => reject(new DOMException('canceled', 'AbortError'));
     signal.addEventListener('abort', () => xhr.abort());
-    xhr.send(new Blob([printJobRequest(name, 'image/urf') as BlobPart, doc]));
+    xhr.send(new Blob([printJobRequest(name, 'image/urf', path) as BlobPart, doc]));
   });
 }

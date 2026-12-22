@@ -32,7 +32,7 @@
 // No PSRAM in QEMU: a small buffer in internal RAM (a bigger one starves the
 // network during the 600 dpi print test). Streams wrap it many times; a kept
 // scan does not fit and must fail cleanly.
-#define SCAN_BUF_SIZE (48 * 1024)
+#define SCAN_BUF_SIZE (16 * 1024)
 
 static const char *TAG = "selftest";
 
@@ -90,12 +90,13 @@ static int job_write(void *ctx, const uint8_t *data, size_t len)
     return 0;
 }
 
-static void job_close(void *ctx, bool ok)
+static int job_close(void *ctx, bool ok)
 {
     // runs on the IPP connection thread: how much of its stack was used?
     ESP_LOGI(TAG, "QEMU_JOB bytes=%lu crc32=%08lx ok=%d stack_free_min=%u heap_min=%lu", (unsigned long)s_bytes,
              (unsigned long)s_crc, ok, (unsigned)uxTaskGetStackHighWaterMark(NULL),
              (unsigned long)esp_get_minimum_free_heap_size());
+    return 0;
 }
 
 // emulated scanner, as fast as it goes
@@ -135,11 +136,11 @@ void app_main(void)
     debug_log_start(16 * 1024);
     xTaskCreate(ota_confirm_task, "ota_confirm", 3072, NULL, 2, NULL);
     oled_start("qemu");     // no display on the emulated I2C bus: must just say so
-    const printer_driver_t *drv = print_job_driver();
+    const printer_driver_t *drv = print_job_driver(0);
     for (int i = 0; i < drv->nresolutions; i++) {
         print_stats_t st;
         int dpi = drv->resolutions[i];
-        esp_err_t err = print_job_test_page(true, dpi, &st);
+        esp_err_t err = print_job_test_page(0, true, dpi, &st);
         ESP_LOGI(TAG, "QEMU_SELFTEST mode=%dx%ddpi bytes=%lu crc32=%08lx err=%s heap_min=%lu", dpi, dpi,
                  (unsigned long)st.bytes, (unsigned long)st.crc32, esp_err_to_name(err),
                  (unsigned long)esp_get_minimum_free_heap_size());
@@ -173,7 +174,7 @@ void app_main(void)
         .home_html = SCAN_HOME_HTML,
     };
     cfg.driver = drv;
-    events_add_source("printer", airprint_status_json, NULL);
+    events_add_source("printers", airprint_printers_json, NULL);
     events_add_source("scan", scan_service_status_json, NULL);
     airprint_start(&cfg);
     events_start();

@@ -33,6 +33,7 @@
 #include "sdkconfig.h"
 #include "status_led.h"
 #include "usb_printer.h"
+#include "webdav.h"
 #include "wifi.h"
 
 static const char *TAG = "main";
@@ -42,6 +43,24 @@ static const char *TAG = "main";
 #define ERROR_SHOW_MS 3000
 
 static volatile bool s_busy;            // test page task running
+
+static bool any_printer(void)
+{
+    for (int i = 0; i < USB_PRINTER_SLOTS; i++)
+        if (usb_printer_connected(i))
+            return true;
+    return false;
+}
+
+// the button's test page goes to the first printer a driver takes, -1 if none
+static int test_page_slot(void)
+{
+    usb_printer_info_t info;
+    for (int i = 0; i < USB_PRINTER_SLOTS; i++)
+        if (usb_printer_get_info(i, &info) && info.supported)
+            return i;
+    return -1;
+}
 static volatile bool s_airprint_busy;   // AirPrint job running
 static volatile bool s_showing_error;
 
@@ -51,18 +70,21 @@ static void show_idle_state(void)
         return;
     if (s_busy || s_airprint_busy)
         status_led_set(LED_BUSY);
+    else if (!wifi_connected())
+        status_led_set(LED_NO_WIFI);
     else
-        status_led_set(usb_printer_connected() ? LED_READY : LED_WAITING);
+        status_led_set(any_printer() ? LED_READY : LED_WAITING);
 }
 
-static void on_printer(bool connected, const usb_printer_info_t *info)
+static void on_printer(int slot, bool connected, const usb_printer_info_t *info)
 {
     if (connected) {
-        ESP_LOGI(TAG, "printer ready: %s %s", info->manufacturer, info->product);
-        if (print_job_set_printer(info))
-            airprint_esp_driver_changed();     // another model: announce it
+        ESP_LOGI(TAG, "[%d] printer ready: %s %s", slot, info->manufacturer, info->product);
+        print_job_set_printer(slot, info);
         scan_service_recalibrate();     // maybe powered off and on: calibrate again
     }
+    // another model, or printer 1 came or went: announce what is there
+    airprint_esp_driver_changed();
     show_idle_state();
 }
 
@@ -74,10 +96,13 @@ static void on_airprint_job(bool printing)
 
 static void print_task(void *arg)
 {
-    bool dry_run = (bool)(intptr_t)arg;
+    int slot = (int)(intptr_t)arg;
+    bool dry_run = slot < 0;
+    if (dry_run)
+        slot = 0;
     print_stats_t st;
     status_led_set(LED_BUSY);
-    esp_err_t err = print_job_test_page(dry_run, print_job_default_dpi(), &st);
+    esp_err_t err = print_job_test_page(slot, dry_run, print_job_default_dpi(slot), &st);
     if (dry_run)
         ESP_LOGI(TAG, "dry run done: %lu bytes, crc32 %08lx, %lu ms (%s)", (unsigned long)st.bytes,
                  (unsigned long)st.crc32, (unsigned long)st.ms, esp_err_to_name(err));
@@ -120,12 +145,12 @@ static void on_double_press(void)
         ESP_LOGI(TAG, "busy; hold BOOT for 2 s to cancel");
         return;
     }
-    bool dry_run = !usb_printer_connected();
-    if (dry_run)
-        ESP_LOGI(TAG, "no printer attached: dry run (generate the job, discard it, log its CRC)");
+    int slot = test_page_slot();
+    if (slot < 0)
+        ESP_LOGI(TAG, "no supported printer attached: dry run (generate the job, discard it, log its CRC)");
     s_busy = true;
     // lower priority than the USB tasks; rendering is CPU heavy
-    if (xTaskCreatePinnedToCore(print_task, "print", 8192, (void *)(intptr_t)dry_run, 4, NULL, 1) != pdPASS) {
+    if (xTaskCreatePinnedToCore(print_task, "print", 8192, (void *)(intptr_t)slot, 4, NULL, 1) != pdPASS) {
         ESP_LOGE(TAG, "cannot start print task");
         s_busy = false;
     }
@@ -186,8 +211,10 @@ static void button_task(void *arg)
     // the user button
     bool user_down = false;
     int user_same = 0;
-    while (1) {
+    for (int tick = 0;; tick++) {
         vTaskDelay(pdMS_TO_TICKS(10));
+        if (tick % 50 == 0)
+            show_idle_state();      // follows the WiFi (red until connected, then green)
         if (debounce(is_down(CONFIG_PRINT_BUTTON_GPIO) || is_down(CONFIG_PRINT_BUTTON2_GPIO), &down, &same)) {
             if (down) {
                 pressed_at = xTaskGetTickCount();
@@ -213,7 +240,8 @@ static void button_task(void *arg)
             long_fired = true;
             if (s_busy || s_airprint_busy) {
                 ESP_LOGW(TAG, "cancel requested");
-                usb_printer_cancel();
+                for (int i = 0; i < USB_PRINTER_SLOTS; i++)
+                    usb_printer_cancel(i);
                 scan_service_cancel();
             }
         }
@@ -227,7 +255,12 @@ static volatile bool s_debug_server_up;
 
 static bool device_busy(void)
 {
-    return usb_printer_job_active();
+    if (webdav_busy())
+        return true;
+    for (int i = 0; i < USB_PRINTER_SLOTS; i++)
+        if (usb_printer_job_active(i))
+            return true;
+    return false;
 }
 
 // a freshly updated firmware is kept once the WiFi (and in debug mode the
@@ -260,9 +293,9 @@ void app_main(void)
     if (debug)
         debug_log_start(64 * 1024);
     ESP_ERROR_CHECK(status_led_init());
-    status_led_set(LED_WAITING);
+    status_led_set(LED_NO_WIFI);
     oled_start(HOSTNAME);
-    ESP_ERROR_CHECK(usb_printer_start(on_printer));
+    ESP_ERROR_CHECK(usb_printer_start(on_printer, print_job_accept));
     xTaskCreate(button_task, "button", 3072, NULL, 5, NULL);
     ESP_LOGI(TAG, "ready: press BOOT (or GPIO%d) to scan, twice for a test page", CONFIG_PRINT_BUTTON2_GPIO);
 

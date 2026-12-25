@@ -80,7 +80,7 @@
   }
 
   function clear() {
-    if (confirm('Remove all pages from Process? Your files stay in Files.')) setItems([]);
+    if (confirm('Remove all pages from Page editor? The original files stay in Files.')) setItems([]);
   }
 
   async function exportIt() {
@@ -88,13 +88,13 @@
     progress = 0;
     try {
       const f = await exportPdf(work.items, { paper, dpi, fallback: defaultPaper() }, (d, t) => (progress = d / t));
-      toast(`Saved ${f.name} to Files`, 'ok', [
+      toast(`PDF available in Files · ${f.name}`, 'ok', [
         { label: 'Print', run: () => openPrint(f) },
         { label: 'Download', run: () => download(f.blob, f.name) },
         { label: 'Open', run: () => openViewer(f) },
       ]);
     } catch (e) {
-      toast(`Export failed: ${(e as Error).message}`, 'error');
+      toast(`PDF error. ${(e as Error).message}`, 'error');
     } finally {
       exporting = false;
     }
@@ -105,32 +105,37 @@
 
 <div class="head row wrap">
   <div class="grow">
-    <h1>Process</h1>
-    <p class="muted small">Put pages together, turn and crop them, make ID card copies, and save the result as a PDF.</p>
+    <h1>Page editor</h1>
+    <p class="muted small">Move, turn, or crop pages. Save the pages as one PDF.</p>
   </div>
 </div>
 
 <div class="toolbar row wrap">
   <button class="btn" onclick={fromFiles}><FolderOpen size={17} /> Add from Files</button>
-  <button class="btn" onclick={() => input.click()}><Upload size={17} /> Upload</button>
-  <button class="btn" onclick={card}><IdCard size={17} /> ID card copy</button>
+  <button class="btn" onclick={() => input.click()}><Upload size={17} /> Add files</button>
+  <button class="btn" onclick={card} aria-describedby="card-help"><IdCard size={17} /> ID card copy</button>
   <input bind:this={input} type="file" accept="application/pdf,image/*" multiple hidden onchange={upload} />
   <span class="grow"></span>
   {#if work.items.length}
-    <button class="btn ghost danger" onclick={clear}>Clear</button>
+    <button class="btn ghost danger" onclick={clear}>Remove all pages</button>
   {/if}
 </div>
+
+<p id="card-help" class="small muted">
+  <strong>ID card copy</strong> puts both sides of an ID card on one PDF page.
+  The front appears above the back. Scan one side at a time or select images from Files.
+</p>
 
 {#if !work.items.length}
   <div class="card empty">
     <Layers size={40} strokeWidth={1.4} />
     <div>
-      <b>Nothing here yet</b>
-      <p class="small">Add scans, pictures or PDF pages from Files, or start an ID card copy: both sides of a card on one sheet.</p>
+      <b>No pages in the editor</b>
+      <p class="small">Add scans, images, or PDF pages.</p>
     </div>
     <div class="row wrap" style="justify-content:center">
       <button class="btn primary" onclick={fromFiles}><FolderOpen size={17} /> Add from Files</button>
-      <button class="btn" onclick={card}><IdCard size={17} /> ID card copy</button>
+      <button class="btn" onclick={card} aria-describedby="card-help"><IdCard size={17} /> ID card copy</button>
     </div>
   </div>
 {:else}
@@ -158,15 +163,15 @@
         </button>
         <div class="tools">
           {#if it.kind === 'page'}
-            <button class="icon-btn" onclick={() => rotate(it, -90)} title="Rotate left" aria-label="Rotate left"><RotateCcw size={17} /></button>
-            <button class="icon-btn" onclick={() => rotate(it, 90)} title="Rotate right" aria-label="Rotate right"><RotateCw size={17} /></button>
+            <button class="icon-btn" onclick={() => rotate(it, -90)} title="Turn left" aria-label="Turn left"><RotateCcw size={17} /></button>
+            <button class="icon-btn" onclick={() => rotate(it, 90)} title="Turn right" aria-label="Turn right"><RotateCw size={17} /></button>
             <button class="icon-btn" onclick={() => (cropping = it.id)} title="Crop" aria-label="Crop"><Crop size={17} /></button>
           {:else}
             <button class="icon-btn" onclick={() => (carding = it.id)} title="Edit" aria-label="Edit the card"><Pencil size={17} /></button>
           {/if}
           <span class="grow"></span>
-          <button class="icon-btn" onclick={() => moveItem(i, i - 1)} disabled={i === 0} title="Move earlier" aria-label="Move earlier"><ChevronLeft size={17} /></button>
-          <button class="icon-btn" onclick={() => moveItem(i, i + 1)} disabled={i === work.items.length - 1} title="Move later" aria-label="Move later"><ChevronRight size={17} /></button>
+          <button class="icon-btn" onclick={() => moveItem(i, i - 1)} disabled={i === 0} title="Move page back one position" aria-label="Move page back one position"><ChevronLeft size={17} /></button>
+          <button class="icon-btn" onclick={() => moveItem(i, i + 1)} disabled={i === work.items.length - 1} title="Move page forward one position" aria-label="Move page forward one position"><ChevronRight size={17} /></button>
           <button class="icon-btn" onclick={() => remove(it.id)} title="Remove" aria-label="Remove"><Trash2 size={17} /></button>
         </div>
       </li>
@@ -179,15 +184,15 @@
       <div class="seg">
         <button class:on={paper === 'a4'} onclick={() => (paper = 'a4')}>A4</button>
         <button class:on={paper === 'letter'} onclick={() => (paper = 'letter')}>Letter</button>
-        <button class:on={paper === 'original'} onclick={() => (paper = 'original')}>As cropped</button>
+        <button class:on={paper === 'original'} onclick={() => (paper = 'original')}>Cropped size</button>
       </div>
     </div>
     <div class="field">
-      <span class="label">Quality</span>
+      <span class="label">PDF resolution</span>
       <div class="seg">
-        <button class:on={dpi === 150} onclick={() => (dpi = 150)}>Small</button>
-        <button class:on={dpi === 200} onclick={() => (dpi = 200)}>Standard</button>
-        <button class:on={dpi === 300} onclick={() => (dpi = 300)}>Best</button>
+        <button class:on={dpi === 150} onclick={() => (dpi = 150)}>150 dpi</button>
+        <button class:on={dpi === 200} onclick={() => (dpi = 200)}>200 dpi</button>
+        <button class:on={dpi === 300} onclick={() => (dpi = 300)}>300 dpi</button>
       </div>
     </div>
     <div class="go">
@@ -198,7 +203,7 @@
         {#if exporting}<LoaderCircle size={18} class="spin" />{:else}<FileDown size={18} />{/if}
         Save as PDF
       </button>
-      <span class="small muted">Saved to <a href="#/files" onclick={() => go('files')}>Files</a>, ready to print or download.</span>
+      <span class="small muted">Open <a href="#/files" onclick={() => go('files')}>Files</a> to print or download the PDF.</span>
     </div>
   </section>
 {/if}
@@ -219,7 +224,14 @@
     margin-bottom: 14px;
   }
   .toolbar {
-    margin-bottom: 18px;
+    margin-bottom: 8px;
+  }
+  #card-help {
+    max-width: 78ch;
+    margin: 0 0 18px;
+  }
+  #card-help strong {
+    color: var(--text);
   }
   .grid {
     list-style: none;

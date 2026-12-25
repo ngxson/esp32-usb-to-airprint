@@ -30,6 +30,7 @@ enum {
 // The device's scanner, as far as the firmware can drive it (components/scanner)
 enum {
     PRINTER_SCANNER_NONE = 0,
+    PRINTER_SCANNER_EPSON = 3,    // ET-2400 USB ESC/I-2 port
     PRINTER_SCANNER_PIXMA = 1,      // Canon PIXMA (pixma_scan.h)
     PRINTER_SCANNER_ICLASS = 2,     // Canon imageCLASS / i-SENSYS MF, generation 2 (iclass_scan.h)
 };

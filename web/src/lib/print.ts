@@ -88,7 +88,7 @@ export function sendJob(
     xhr.responseType = 'arraybuffer';
     xhr.upload.onprogress = (e) => e.lengthComputable && upload(e.loaded / e.total);
     xhr.onload = () => {
-      if (xhr.status !== 200) return reject(new Error(`the printer answered HTTP ${xhr.status}`));
+      if (xhr.status !== 200) return reject(new Error(`HTTP error ${xhr.status}.`));
       try {
         const r = decodeResponse(xhr.response);
         if (!statusOk(r.status)) return reject(new Error(statusText(r)));
@@ -97,7 +97,7 @@ export function sendJob(
         reject(e);
       }
     };
-    xhr.onerror = () => reject(new Error('the connection to the printer was lost'));
+    xhr.onerror = () => reject(new Error('No connection to the print server.'));
     xhr.onabort = () => reject(new DOMException('canceled', 'AbortError'));
     signal.addEventListener('abort', () => xhr.abort());
     xhr.send(new Blob([printJobRequest(name, 'image/urf', path) as BlobPart, doc]));

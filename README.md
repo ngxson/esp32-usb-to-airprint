@@ -174,6 +174,10 @@ On the computer, without the board: `make -C host && cd host && ./airprint_host`
 
 Technical details are in [AGENTS.md](AGENTS.md).
 
+## Epson ET-2400
+
+The ET-2400 driver supports single-sided USB printing on Letter and A4 paper. See [the ESP32-S3 N16R8 port](ports/n16r8/README.md) for USB scanning, resolution settings, Wi-Fi setup and diagnostics.
+
 ## Adding a printer
 
 Each printer model is a driver in `components/printers/`, listed in `printers.c`; the firmware picks the one of the printer that is plugged in. A Canon PIXMA whose stream is close to the MG2500's is one line in `canon_pixma.c`; another printer is a new file in the same folder. See [AGENTS.md](AGENTS.md) for details.

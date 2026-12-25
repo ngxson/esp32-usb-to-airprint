@@ -6,6 +6,9 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE     // strcasestr
 #endif
+#ifdef ET2400_PORT
+#include "et_port.h"
+#endif
 #include "airprint.h"
 
 #include <arpa/inet.h>
@@ -488,6 +491,11 @@ static const char **media_names(const prn_t *p, const char *names[MAX_PAPERS + 1
 
 static void resolutions(ipp_out_t *o, const prn_t *p, const char *name)
 {
+#ifdef ET2400_PORT
+    int selected = et_dpi();
+    ipp_out_res(o, name, selected, selected);
+    return;
+#endif
     const printer_driver_t *d = p->cfg->driver;
     for (int i = 0; i < d->nresolutions; i++)
         ipp_out_res(o, i ? NULL : name, d->resolutions[i], d->resolutions[i]);
@@ -697,9 +705,14 @@ static void add_printer_attrs(ipp_out_t *o, const conn_t *c, const prn_t *p, con
         ipp_out_str(o, IPP_TAG_TEXT, "printer-organization", "");
     if (W("printer-organizational-unit"))
         ipp_out_str(o, IPP_TAG_TEXT, "printer-organizational-unit", "");
-    if (W("printer-resolution-default"))
-        ipp_out_res(o, "printer-resolution-default", drv->resolutions[drv->nresolutions - 1],
-                    drv->resolutions[drv->nresolutions - 1]);
+    if (W("printer-resolution-default")) {
+#ifdef ET2400_PORT
+        int def = et_dpi();
+#else
+        int def = drv->resolutions[drv->nresolutions - 1];
+#endif
+        ipp_out_res(o, "printer-resolution-default", def, def);
+    }
     if (W("printer-resolution-supported"))
         resolutions(o, p, "printer-resolution-supported");
     if (W("printer-state"))
@@ -934,6 +947,9 @@ static void expire_pending(void)
         if (a && a->state == JOB_PENDING && time(NULL) - a->created > MULTIPLE_OP_TIMEOUT_S) {
             LOGW("job %d: no document within %d s, aborted", a->id, MULTIPLE_OP_TIMEOUT_S);
             a->reason = "aborted-by-system";
+#ifdef ET2400_PORT
+            et_record("expired",a->id,0,0,0,0,0);
+#endif
             job_finish(a, JOB_ABORTED);
         }
     }
@@ -1040,7 +1056,15 @@ static int pipe_page_begin(void *user, const raster_page_t *pg)
     }
     p->job->line = 0;
     p->job->height = pg->height;
+#ifdef ET2400_PORT
+    if (d->page_begin(p->drv_job, pg->width, pg->height, pg->bytes_pp)) {
+        et_record("page",p->job->id,0,pg->dpi,pg->page,0,0);
+        return 4;
+    }
+    return 0;
+#else
     return d->page_begin(p->drv_job, pg->width, pg->height, pg->bytes_pp) ? 4 : 0;
+#endif
 }
 
 static int pipe_line(void *user, int y, const uint8_t *px)
@@ -1094,6 +1118,9 @@ static int print_document(conn_t *c, job_t *j)
     const airprint_config_t *cfg = s_prn[j->printer].cfg;
     if (cfg->job_open && cfg->job_open(cfg->ctx) != 0) {
         pthread_mutex_lock(&s_lock);
+#ifdef ET2400_PORT
+        et_record("claim",j->id,IPP_BUSY,0,0,0,0);
+#endif
         j->reason = "printer-stopped";
         job_finish(j, JOB_ABORTED);
         pthread_mutex_unlock(&s_lock);
@@ -1109,6 +1136,9 @@ static int print_document(conn_t *c, job_t *j)
 
     pipe_t *p = calloc(1, sizeof(*p));
     if (!p) {
+#ifdef ET2400_PORT
+        et_record("memory",j->id,IPP_INTERNAL_ERROR,0,0,0,0);
+#endif
         if (cfg->job_close)
             cfg->job_close(cfg->ctx, false);
         if (cfg->job_state)
@@ -1193,6 +1223,13 @@ static int print_document(conn_t *c, job_t *j)
         }
         job_finish(j, JOB_ABORTED);
     }
+#ifdef ET2400_PORT
+    const char *why = canceled ? "cancel" : ok ? "sent" :
+        r == RASTER_ERR_IO ? "stream" : r == RASTER_ERR_NOMEM || p->err == IPP_INTERNAL_ERROR ? "memory" :
+        r == RASTER_ERR_UNSUPPORTED ? "encoding" : r == RASTER_ERR_FORMAT ? "format" :
+        r == 0 ? "empty" : p->err ? "options" : "output";
+    et_record(why,j->id,status,p->dpi,j->impressions,j->bytes,(int)(t_total/1000));
+#endif
     LOGI("job %d: %s, %d page(s), %lld bytes received%s%s", j->id,
          j->state == JOB_COMPLETED ? "completed" : j->state == JOB_CANCELED ? "canceled" : "aborted", j->impressions,
          (long long)j->bytes, r < 0 ? ": " : "", r < 0 ? raster_strerror(r) : "");
@@ -1242,6 +1279,10 @@ static void handle_ipp(conn_t *c, prn_t *p)
     int status = ipp_request_read(req, body_read_exact, c);
     uint8_t major = req->major >= 1 && req->major <= 2 ? req->major : 1;
     uint8_t minor = req->major == 2 ? 0 : 1;
+#ifdef ET2400_PORT
+    if (status == IPP_BAD_REQUEST || status == IPP_INTERNAL_ERROR)
+        et_record("ipp",0,status,0,0,0,0);
+#endif
     if (status == IPP_BAD_REQUEST || status == IPP_INTERNAL_ERROR) {
         c->keep_alive = false;
         ipp_request_free(req);
@@ -1311,6 +1352,14 @@ static void handle_ipp(conn_t *c, prn_t *p)
             }
             pthread_mutex_lock(&s_lock);
             expire_pending();
+#ifdef ET2400_PORT
+            if (et_maintenance()) {
+                pthread_mutex_unlock(&s_lock);
+                status = IPP_BUSY;
+                message = "Network change in progress";
+                break;
+            }
+#endif
             if (p->active || st.busy) {
                 pthread_mutex_unlock(&s_lock);
                 status = IPP_BUSY;
@@ -1321,7 +1370,7 @@ static void handle_ipp(conn_t *c, prn_t *p)
             if (!j) {
                 pthread_mutex_unlock(&s_lock);
                 status = IPP_BUSY;
-                message = "Too many jobs in progress";
+                message = "The print queue is full.";
                 break;
             }
             snprintf(j->format, sizeof(j->format), "%s", fmt[0] ? fmt : "application/octet-stream");
@@ -1341,13 +1390,13 @@ static void handle_ipp(conn_t *c, prn_t *p)
             j = job_find_on(p, job_id);
             if (!ipp_find(req, IPP_TAG_OPERATION, "last-document")) {
                 status = IPP_BAD_REQUEST;
-                message = "Missing last-document";
+                message = "The IPP request must include last-document.";
                 j = NULL;
             } else if (!j) {
                 status = IPP_NOT_FOUND;
             } else if (j->state != JOB_PENDING) {
                 status = IPP_NOT_POSSIBLE;
-                message = "Job does not accept documents";
+                message = "Start a new job for this document.";
             } else if (!format_supported(fmt)) {
                 status = IPP_DOCUMENT_FORMAT_NOT_SUPPORTED;
             } else if (fmt[0]) {
@@ -1446,6 +1495,11 @@ static void handle_ipp(conn_t *c, prn_t *p)
         }
     }
 
+#ifdef ET2400_PORT
+    if (status && (req->op==IPP_OP_PRINT_JOB || req->op==IPP_OP_CREATE_JOB ||
+                   req->op==IPP_OP_SEND_DOCUMENT || req->op==IPP_OP_VALIDATE_JOB))
+        et_record("ipp",0,status,0,0,0,0);
+#endif
     // response: operation group (+ unsupported group) + results
     ipp_out_header(&out, major, minor, (uint16_t)status, req->request_id);
     ipp_out_group(&out, IPP_TAG_OPERATION);
@@ -1917,3 +1971,16 @@ int airprint_start(const airprint_config_t *cfg)
     pthread_attr_destroy(&attr);
     return r;
 }
+
+#ifdef ET2400_PORT
+bool et_active(void)
+{
+    pthread_mutex_lock(&s_lock);
+    expire_pending();
+    bool busy = false;
+    for (int i=0; i<s_nprn; ++i)
+        busy |= s_prn[i].active != NULL;
+    pthread_mutex_unlock(&s_lock);
+    return busy;
+}
+#endif

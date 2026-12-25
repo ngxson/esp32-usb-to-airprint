@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "canon_bjl.h"
 #include "esp_log.h"
@@ -103,9 +104,24 @@ const printer_driver_t *print_job_driver(int slot)
     return d ? d : slot == 0 ? configured_driver() : print_job_default_driver();
 }
 
+static const printer_driver_t *match_printer(const usb_printer_info_t *info)
+{
+    const printer_driver_t *d = printer_driver_match(info->vid, info->pid, info->device_id);
+    // A failed class GET_DEVICE_ID can still leave us the standard iProduct.
+    // Limit the fallback to an exact Epson model on Epson's USB vendor ID.
+    if (!d && !info->device_id[0] && info->vid == 0x04b8) {
+        const char *model = info->product;
+        if (!strncasecmp(model, "EPSON ", 6))
+            model += 6;
+        if (!strcasecmp(model, "ET-2400 Series") || !strcasecmp(model, "ET-2400"))
+            return printer_driver_find("epson-et2400");
+    }
+    return d;
+}
+
 bool print_job_accept(const usb_printer_info_t *info)
 {
-    return printer_driver_match(info->vid, info->pid, info->device_id) != NULL;
+    return match_printer(info) != NULL;
 }
 
 bool print_job_set_printer(int slot, const usb_printer_info_t *info)
@@ -113,7 +129,7 @@ bool print_job_set_printer(int slot, const usb_printer_info_t *info)
     if (!slot_ok(slot))
         return false;
     const printer_driver_t *before = print_job_driver(slot);
-    const printer_driver_t *d = printer_driver_match(info->vid, info->pid, info->device_id);
+    const printer_driver_t *d = match_printer(info);
     // the status screen reads s_unknown while s_attached is NULL: fill it first
     if (d) {
         s_attached[slot] = d;

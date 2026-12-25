@@ -48,7 +48,7 @@
 <Modal {title} onclose={() => finish([])} wide>
   <div class="pick">
     {#if !files.list.length}
-      <p class="muted empty">No files yet: upload one.</p>
+      <p class="muted empty">No files. Select Add files.</p>
     {/if}
     <ul>
       {#each files.list as f (f.id)}
@@ -64,7 +64,7 @@
   </div>
   <input bind:this={input} type="file" accept="application/pdf,image/*" multiple={multi} hidden onchange={upload} />
   {#snippet footer()}
-    <button class="btn" onclick={() => input.click()}><Upload size={17} /> Upload</button>
+    <button class="btn" onclick={() => input.click()}><Upload size={17} /> Add files</button>
     <span class="grow"></span>
     {#if multi}
       <button

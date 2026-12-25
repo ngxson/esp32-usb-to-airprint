@@ -35,7 +35,7 @@ async function sendScan(body: Blob, progress: string) {
       return;
     } catch (e) {
       if (!(e instanceof Busy) || Date.now() >= deadline) throw e;
-      batch.progress = 'Waiting for WebDAV';
+      batch.progress = 'WebDAV busy';
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
   }
@@ -45,17 +45,17 @@ async function send(files: StoredFile[], automatic: boolean) {
   let done = 0;
   try {
     for (const file of files) {
-      batch.progress = `Uploading ${done + 1}/${files.length}`;
+      batch.progress = `Upload · ${done + 1} of ${files.length}`;
       const name = new TextEncoder().encode(file.name);
-      if (!name.length || name.length > 255) throw new Error('Use a filename of 1–255 bytes.');
+      if (!name.length || name.length > 255) throw new Error('Use 1 to 255 bytes for the file name.');
       const body = new Blob([new Uint8Array([name.length]), name, file.blob]);
       if (automatic) await sendScan(body, batch.progress);
       else await dav('/upload', body);
       done++;
     }
-    toast(`Uploaded ${done} to WebDAV`, 'ok');
+    toast(`Files sent to WebDAV · ${done}`, 'ok');
   } catch (e) {
-    toast(`${done}/${files.length} uploaded. ${files[done].name}: ${(e as Error).message}`, 'error');
+    toast(`Files sent · ${done} of ${files.length}. ${files[done].name}: ${(e as Error).message}`, 'error');
   } finally {
     batch.progress = '';
   }

@@ -83,7 +83,7 @@ export function decodeResponse(buf: ArrayBuffer): IppResponse {
   const d = new DataView(buf);
   const b = new Uint8Array(buf);
   const dec = new TextDecoder();
-  if (b.length < 9) throw new Error('short IPP response');
+  if (b.length < 9) throw new Error('Incomplete IPP response.');
   const status = d.getUint16(2);
   const attrs: IppResponse['attrs'] = {};
   let p = 8;
@@ -115,12 +115,12 @@ export function statusOk(status: number): boolean {
 }
 
 const STATUS_TEXT: Record<number, string> = {
-  0x0400: 'bad request',
-  0x0406: 'not found',
-  0x040a: 'document format not supported',
-  0x0506: 'the printer is not accepting jobs',
-  0x0507: 'the printer is busy',
-  0x0504: 'the printer reported an error',
+  0x0400: 'Invalid IPP request.',
+  0x0406: 'No matching print job.',
+  0x040a: 'The server does not support this file format.',
+  0x0506: 'The printer cannot accept print jobs.',
+  0x0507: 'The printer is busy.',
+  0x0504: 'The printer reports an error.',
 };
 
 export function statusText(r: IppResponse): string {

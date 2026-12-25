@@ -113,13 +113,13 @@ async function follow(id: string) {
     }
     if (state === 'done' && from) {
       const { file, fresh } = await save(id, new Blob(parts, { type: 'image/jpeg' }));
-      if (fresh) toast('Scan saved to Files', 'ok');
+      if (fresh) toast('Scan available in Files.', 'ok');
       settle(id, file);
     } else {
       settle(id, null);
     }
   } catch (e) {
-    scanUi.error = `Lost the scan: ${(e as Error).message}`;
+    scanUi.error = `The browser cannot get the scan. ${(e as Error).message}`;
     settle(id, null);
   } finally {
     if (following === id) following = '';
@@ -206,10 +206,10 @@ export async function startStream(paper: ScanPaper, dpi: number): Promise<Stored
     }
     const f = await addFile({ name: scanName(), blob: new Blob(parts, { type: 'image/jpeg' }), source: 'scan' });
     scanUi.lastFile = f;
-    toast('Scan saved to Files', 'ok');
+    toast('Scan available in Files.', 'ok');
     if (device.dav?.auto) {
       if (confirmed === 'done') void upload([{ ...f, name: `scan-${scanId}.jpg` }], true);
-      else toast('Could not confirm scan completion. WebDAV upload skipped.', 'error');
+      else toast('No confirmation from the scanner. The browser did not send the file to WebDAV.', 'error');
     }
     return f;
   } catch (e) {
@@ -230,5 +230,5 @@ export function scanProgress(st: ScanState | null): number {
 }
 
 export function sourceLabel(s: string): string {
-  return s === 'button' ? 'the button on the printer' : s === 'escl' ? 'a computer (AirScan)' : 'the web page';
+  return s === 'button' ? 'Scan button' : s === 'escl' ? 'AirScan' : 'Dashboard';
 }

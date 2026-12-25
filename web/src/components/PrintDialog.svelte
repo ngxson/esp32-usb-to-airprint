@@ -44,7 +44,7 @@
   // svelte-ignore state_referenced_locally
   let fit = $state<Fit>(file.source === 'scan' && file.dpi ? 'actual' : 'fit'); // a scan: a 1:1 copy
   let wantGray = $state<boolean>(saved.gray ?? false);
-  let wantDpi = $state<number>(saved.dpi || 600);
+  let wantDpi = $state<number>((()=>{try{return Number(localStorage.getItem("et-default"))||saved.dpi||600;}catch{return saved.dpi||600;}})());
   let pageIdx = $state(0);
   let previewEl: HTMLDivElement;
 
@@ -83,11 +83,11 @@
   const color = $derived(p?.color ?? true);
   const gray = $derived(wantGray || !color); // a black-only printer gets gray pages
   const blocker = $derived.by(() => {
-    if (!device.online) return 'The printer box is not reachable.';
-    if (!p?.connected) return 'No printer is connected to the printer box.';
+    if (!device.online) return 'No connection to the print server.';
+    if (!p?.connected) return 'Connect the printer to the USB port.';
     if (!p.supported) return `${p.device || 'This printer'} is not supported.`;
-    if (p.state === 'processing') return 'The printer is busy with another job.';
-    if (p.path === scannerPrinter()?.path && device.scan?.state === 'scanning') return 'The printer is scanning.';
+    if (p.state === 'processing') return 'Wait until the printer is ready.';
+    if (p.path === scannerPrinter()?.path && device.scan?.state === 'scanning') return 'Wait until the scan stops.';
     return '';
   });
 
@@ -145,13 +145,13 @@
         o,
         (done, total) => {
           frac = done / total;
-          detail = `Preparing page ${Math.min(total, Math.floor(done) + 1)} of ${total}`;
+          detail = `Page ${Math.min(total, Math.floor(done) + 1)} of ${total}`;
         },
         signal,
       );
       phase = 'send';
       frac = 0;
-      detail = 'Sending to the printer';
+      detail = 'Data transfer';
       await sendJob(
         doc,
         name,
@@ -160,18 +160,18 @@
           frac = f;
           if (f >= 1) {
             phase = 'finish';
-            detail = 'Finishing the last page';
+            detail = 'Last page';
           }
         },
         signal,
       );
-      toast(`Printed ${sheets} page${sheets === 1 ? '' : 's'} of ${name}`, 'ok');
+      toast(`${name} · The server sent ${sheets} page${sheets === 1 ? '' : 's'} to the printer.`, 'ok');
       if (!closed) onclose();
     } catch (e) {
       if ((e as Error).name === 'AbortError') {
-        toast('Print canceled');
+        toast('Print request canceled.');
       } else {
-        toast(`Print failed: ${(e as Error).message}`, 'error', [], 9000);
+        toast(`Print error. ${(e as Error).message}`, 'error', [], 9000);
       }
       phase = 'setup';
     } finally {
@@ -212,7 +212,7 @@
           <button class="icon-btn" onclick={() => pageIdx++} disabled={pageIdx >= count - 1} aria-label="Next page"><ChevronRight /></button>
         </div>
       {/if}
-      <p class="small muted center">The dashed line shows what the printer can reach.</p>
+      <p class="small muted center">The dashed line shows the print area.</p>
     </div>
 
     <div class="opts">
@@ -222,9 +222,9 @@
           <div class="bar"><div style:width={`${Math.max(2, frac * 100)}%`}></div></div>
           <p class="small muted">
             {#if phase === 'render'}
-              Pages are prepared here in the browser, then sent.
+              Keep this page open while the browser prepares the document.
             {:else}
-              The printer prints while it receives. You can close this window; progress shows on the Printer page.
+              Select Hide to close this dialog. See Printer for the job status.
             {/if}
           </p>
           <button class="btn danger" onclick={() => abort?.abort()}>Cancel</button>
@@ -244,15 +244,15 @@
         <div class="field">
           <span class="label">Copies</span>
           <div class="stepper">
-            <button class="icon-btn" onclick={() => (copies = Math.max(1, copies - 1))} aria-label="Fewer"><Minus size={16} /></button>
+            <button class="icon-btn" onclick={() => (copies = Math.max(1, copies - 1))} aria-label="Decrease copies"><Minus size={16} /></button>
             <input class="input" type="number" min="1" max="99" bind:value={copies} aria-label="Copies" />
-            <button class="icon-btn" onclick={() => (copies = Math.min(99, copies + 1))} aria-label="More"><Plus size={16} /></button>
+            <button class="icon-btn" onclick={() => (copies = Math.min(99, copies + 1))} aria-label="Increase copies"><Plus size={16} /></button>
           </div>
         </div>
         {#if count > 1}
           <div class="field">
             <span class="label">Pages</span>
-            <input class="input" placeholder="All {count} pages, or e.g. 1-3, 5" bind:value={range} />
+            <input class="input" placeholder="All pages or a range (1-3, 5)" bind:value={range} />
             {#if !selected}<span class="err small">Pages 1 to {count}, e.g. "1-3, 5"</span>{/if}
           </div>
         {/if}
@@ -285,19 +285,19 @@
             <span class="label">Color</span>
             <div class="seg">
               <button class:on={!gray} onclick={() => (wantGray = false)}>Color</button>
-              <button class:on={gray} onclick={() => (wantGray = true)}>Black &amp; white</button>
+              <button class:on={gray} onclick={() => (wantGray = true)}>Grayscale</button>
             </div>
           </div>
         {/if}
         {#if resolutions.length > 1}
           <div class="field">
-            <span class="label">Quality</span>
+            <span class="label">Resolution</span>
             <div class="seg">
-              {#each resolutions as r, i (r)}
-                <button class:on={dpi === r} onclick={() => (wantDpi = r)}>{i ? 'Fast' : 'Standard'} · {r} dpi</button>
+              {#each resolutions as r (r)}
+                <button class:on={dpi === r} onclick={() => (wantDpi = r)}>{r} dpi</button>
               {/each}
             </div>
-            <span class="small muted">{resolutions[resolutions.length - 1]} dpi sends less data: quicker for photos.</span>
+            <span class="small muted">At {Math.min(...resolutions)} dpi, the browser sends less data.</span>
           </div>
         {/if}
       </fieldset>
@@ -309,7 +309,7 @@
       {#if blocker}
         <span class="err">{blocker}</span>
       {:else}
-        <span class="muted">{p?.name}{p?.color === false ? ' · black and white' : ''}{inkSummary(p) ? ` · ${inkSummary(p)}` : ''}</span>
+        <span class="muted">{p?.name}{p?.color === false ? ' · grayscale' : ''}{inkSummary(p) ? ` · ${inkSummary(p)}` : ''}</span>
       {/if}
     </div>
     <button class="btn" onclick={close}>{phase === 'setup' ? 'Cancel' : 'Hide'}</button>

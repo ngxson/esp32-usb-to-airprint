@@ -15,15 +15,15 @@
 
   const shown = $derived(visiblePrinters());
   const printerLine = $derived.by(() => {
-    if (!device.loaded) return 'Connecting…';
+    if (!device.loaded) return 'Connection in progress';
     return summaryLine(device.printers, device.scan?.state === 'scanning');
   });
 
   const scanLine = $derived.by(() => {
     const s = device.scan;
-    if (!device.loaded) return 'Connecting…';
+    if (!device.loaded) return 'Connection in progress';
     if (!s || !scanAvailable()) return 'No scanner';
-    if (s.state === 'scanning') return s.lines ? `Scanning · ${Math.round(scanProgress(s) * 100)}%` : 'Warming up…';
+    if (s.state === 'scanning') return s.bytes && !s.lines ? 'Scan in progress' : s.lines ? `Scan · ${Math.round(scanProgress(s) * 100)}%` : 'Scanner preparation';
     return 'Ready';
   });
 
@@ -33,7 +33,7 @@
       label: shown.length > 1 ? 'Printers' : 'Printer',
       icon: Printer,
       line: printerLine,
-      desc: 'Status, ink and print jobs',
+      desc: 'Printer status and print jobs',
     },
     { id: 'scanner', label: 'Scanner', icon: ScanLine, line: scanLine, desc: 'Scan documents and photos' },
     {
@@ -41,19 +41,19 @@
       label: 'Files',
       icon: FolderOpen,
       line: files.loaded ? `${files.list.length} file${files.list.length === 1 ? '' : 's'}` : '…',
-      desc: 'Scans and uploads: print or download',
+      desc: 'Print or download files',
     },
     {
       id: 'process',
-      label: 'Process',
+      label: 'Page editor',
       icon: Layers,
       line: work.items.length ? `${work.items.length} page${work.items.length === 1 ? '' : 's'}` : 'Empty',
-      desc: 'Rotate, crop, ID card copies, PDF',
+      desc: 'Edit pages and make PDFs',
     },
     ...(device.dav ? [{
       id: 'settings', label: 'Settings', icon: Settings, desc: 'WebDAV uploads',
-      line: device.dav.busy ? 'Uploading…' : device.dav.last && (device.dav.last < 200 || device.dav.last >= 300)
-        ? 'WebDAV upload failed' : device.dav.auto ? 'Auto upload on' : 'WebDAV',
+      line: device.dav.busy ? 'Upload in progress' : device.dav.last && (device.dav.last < 200 || device.dav.last >= 300)
+        ? 'WebDAV upload error' : device.dav.auto ? 'Automatic upload on' : 'WebDAV',
     }] : []),
   ]);
 
@@ -81,7 +81,7 @@
   </div>
 
   {#if home}
-    <p class="hello">What would you like to do?</p>
+    <p class="hello">Menu</p>
   {/if}
 
   <ul>
@@ -104,7 +104,7 @@
   <div class="foot">
     <span class="pill {tone}">
       <span class="dot"></span>
-      {device.online ? (tone === 'busy' ? 'Working' : tone === 'warn' ? 'No printer' : 'Online') : 'Reconnecting…'}
+      {device.online ? (tone === 'busy' ? 'Busy' : tone === 'warn' ? 'No printer' : 'Online') : 'Connection lost'}
     </span>
   </div>
 </nav>

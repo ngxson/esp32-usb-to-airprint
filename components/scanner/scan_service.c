@@ -12,6 +12,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef ET2400_PORT
+#include "et_scan.h"
+#include "et_port.h"
+#endif
 #include "events.h"
 #include "iclass_scan.h"
 #include "jpeg_enc.h"
@@ -192,7 +196,19 @@ static void *scan_thread(void *arg)
     LOGI("%s scan: %s, %d dpi, %dx%d at (%d,%d)", S.mode == MODE_LAST ? "kept" : "streamed", paper_name(S.paper),
          S.dpi, S.width, S.height, S.x, S.y);
     int err = PIXMA_ENOMEM;
-    jpeg_enc_t *e = jpeg_enc_create(S.width, S.height, QUALITY, S.dpi, sink, NULL);
+    const char *reason = NULL;
+    jpeg_enc_t *e = NULL;
+#ifdef ET2400_PORT
+    int stage = 0;
+    if(s_cfg->protocol && s_cfg->protocol(s_cfg->ctx)==PRINTER_SCANNER_EPSON){
+        pixma_params_t area = {.dpi=S.dpi,.x=S.x,.y=S.y,.w=S.width,.h=S.height};
+        reason=et_scan(&s_cfg->io,&area,sink,&S.cancel,&S.lines,&stage);
+        err=reason?PIXMA_EIO:PIXMA_OK;
+        et_record(S.cancel?"cancel":reason?"scanerr":"scanned",0,reason?stage:0,S.dpi,
+                  !reason,S.wpos,(now_us()-S.t_start)/1000);
+    } else
+#endif
+    e = jpeg_enc_create(S.width, S.height, QUALITY, S.dpi, sink, NULL);
     if (e) {
         pixma_params_t p = {.dpi = S.dpi, .x = S.x, .y = S.y, .w = S.width, .h = S.height, .calibrate = !S.calibrated};
         bool iclass = s_cfg->protocol && s_cfg->protocol(s_cfg->ctx) == PRINTER_SCANNER_ICLASS;
@@ -208,7 +224,7 @@ static void *scan_thread(void *arg)
     bool ok = err == PIXMA_OK && !S.overflow;
     if (e && (ok || (S.mode == MODE_STREAM && !S.discard)) && jpeg_enc_finish(e) < 0)
         ok = false;
-    int lines = e ? jpeg_enc_lines(e) : 0;
+    int lines = e ? jpeg_enc_lines(e) : S.lines;
     jpeg_enc_free(e);
 
     pthread_mutex_lock(&s_lock);
@@ -219,7 +235,7 @@ static void *scan_thread(void *arg)
     memcpy(S.results[slot].id, S.id, sizeof(S.id));
     S.results[slot].state = S.state;
     snprintf(S.error, sizeof(S.error), "%s",
-             ok ? "" : S.overflow ? "the image does not fit in memory" : pixma_strerror(err));
+             ok ? "" : S.overflow ? "Not enough memory for the image. Select a lower resolution." : reason ? reason : pixma_strerror(err));
     pthread_cond_broadcast(&s_cond);
     while (S.consumer || S.readers)     // clients still read from the buffer
         pthread_cond_wait(&s_cond, &s_lock);
@@ -261,12 +277,12 @@ static int start_scan(scan_mode_t mode, const scan_area_t *a, const char *source
     uint8_t *buf = NULL;
     size_t size = 0;
     if (S.running) {
-        *why = "A scan is already running";
+        *why = "A scan is in progress.";
         code = 409;
     } else if (s_cfg->available && !s_cfg->available(s_cfg->ctx)) {
         *why = "No scanner connected";
     } else if (!(buf = sbuf_acquire(SBUF_SCAN, &size))) {
-        *why = "The memory is in use (a print job or a download)";
+        *why = "Memory unavailable. Wait until the server is ready.";
     } else if (s_cfg->open(s_cfg->ctx) != 0) {
         sbuf_release(SBUF_SCAN, 0);
         *why = "The printer is busy";
@@ -315,7 +331,7 @@ static int start_scan(scan_mode_t mode, const scan_area_t *a, const char *source
         sbuf_release(SBUF_SCAN, 0);
         S.running = S.producing = S.consumer = false;
         S.state = ST_FAILED;
-        snprintf(S.error, sizeof(S.error), "cannot start the scan thread");
+        snprintf(S.error, sizeof(S.error), "The server cannot start the scanner.");
         *why = "Cannot start the scan";
         pthread_mutex_unlock(&s_lock);
         return 500;
@@ -425,7 +441,7 @@ static void handle_stream(airprint_http_t *h, const char *query)
         dpi = 300;
     int paper = parse_paper(query);
     if ((dpi != 150 && dpi != 300 && dpi != 600) || paper < 0) {
-        send_text(h, 400, "dpi must be 150, 300 or 600, paper a4, letter or card");
+        send_text(h, 400, "Select 150, 300, or 600 dpi. Select A4, Letter, or ID card.");
         return;
     }
     const char *why;
@@ -452,7 +468,7 @@ static void handle_last(airprint_http_t *h, const char *query)
         dpi = LAST_DPI;
     int paper = parse_paper(query);
     if ((dpi != 75 && dpi != 150 && dpi != 300 && dpi != 600) || paper < 0) {
-        send_text(h, 400, "dpi must be 75, 150, 300 or 600, paper a4, letter or card");
+        send_text(h, 400, "Select 75, 150, 300, or 600 dpi. Select A4, Letter, or ID card.");
         return;
     }
     const char *why;
@@ -504,7 +520,7 @@ static void handle_last_jpg(airprint_http_t *h, const char *query)
     size_t len;
     const uint8_t *p = match ? sbuf_read_begin(SBUF_SCAN, &len) : NULL;
     if (!p) {
-        send_text(h, 404, "No scan is kept on the printer");
+        send_text(h, 404, "No scan available on the print server.");
         return;
     }
     size_t start = (size_t)from < len ? (size_t)from : len;
@@ -579,7 +595,7 @@ static void handle_status(airprint_http_t *h, const char *query)
 int scan_service_start_button(const char **why)
 {
     if (!s_cfg) {
-        *why = "scanning is not set up (no WiFi?)";
+        *why = "Scanner unavailable. Make sure that Wi-Fi is on.";
         return 503;
     }
     int dpi = BUTTON_DPI, paper = 0;    // A4
@@ -677,7 +693,7 @@ static void escl_capabilities(airprint_http_t *h)
     base_url(h, base, sizeof(base));
     char *x = malloc(4096);
     if (!x) {
-        send_text(h, 500, "no memory");
+        send_text(h, 500, "Not enough memory.");
         return;
     }
     int n = snprintf(x, 4096,
@@ -726,7 +742,7 @@ static void escl_status(airprint_http_t *h)
     bool scanner = !s_cfg->available || s_cfg->available(s_cfg->ctx);
     char *x = malloc(3072);
     if (!x) {
-        send_text(h, 500, "no memory");
+        send_text(h, 500, "Not enough memory.");
         return;
     }
     pthread_mutex_lock(&s_lock);
@@ -805,14 +821,14 @@ static void escl_new_job(airprint_http_t *h)
     char xml[2048];
     int n = airprint_http_read_body(h, xml, sizeof(xml) - 1);
     if (n <= 0) {
-        send_text(h, 400, "scan settings missing");
+        send_text(h, 400, "Select the scan settings.");
         return;
     }
     xml[n] = 0;
     scan_area_t a;
     int code = parse_settings(xml, &a);
     if (code) {
-        send_text(h, code, "unsupported scan settings");
+        send_text(h, code, "Invalid scan settings.");
         return;
     }
     if (s_cfg->available && !s_cfg->available(s_cfg->ctx)) {
@@ -822,7 +838,7 @@ static void escl_new_job(airprint_http_t *h)
     pthread_mutex_lock(&s_lock);
     if (S.running) {
         pthread_mutex_unlock(&s_lock);
-        send_text(h, 503, "A scan is already running");
+        send_text(h, 503, "A scan is in progress.");
         return;
     }
     escl_job_t *j = &s_jobs[s_job_seq % ESCL_JOBS];
@@ -850,7 +866,7 @@ static void escl_next_document(airprint_http_t *h, const char *id)
     scan_area_t a = j ? j->area : (scan_area_t){0};
     pthread_mutex_unlock(&s_lock);
     if (!pending) {
-        send_text(h, 404, j ? "no more documents" : "no such job");     // one page per platen job
+        send_text(h, 404, j ? "No more documents." : "No matching job.");     // one page per platen job
         return;
     }
     const char *why;
@@ -877,7 +893,7 @@ static void escl_image_info(airprint_http_t *h, const char *id)
     scan_area_t a = j ? j->area : (scan_area_t){0};
     pthread_mutex_unlock(&s_lock);
     if (!j) {
-        send_text(h, 404, "no such job");
+        send_text(h, 404, "No matching job.");
         return;
     }
     char x[640];
@@ -901,7 +917,7 @@ static void escl_cancel_job(airprint_http_t *h, const char *id)
         j->state = JOB_CANCELED;
     pthread_mutex_unlock(&s_lock);
     if (!j) {
-        send_text(h, 404, "no such job");
+        send_text(h, 404, "No matching job.");
         return;
     }
     if (running)
@@ -963,21 +979,21 @@ bool scan_service_http(airprint_http_t *h, const char *method, const char *path)
         if (get)
             airprint_http_send_ex(h, "302 Found", "text/plain", "Location: /#/scanner\r\n", "", 0);
         else
-            send_text(h, 405, "use GET");
+            send_text(h, 405, "Use GET.");
     } else if (!strcmp(route, "/scan/status")) {
-        get ? handle_status(h, query) : send_text(h, 405, "use GET");
+        get ? handle_status(h, query) : send_text(h, 405, "Use GET.");
     } else if (!strcmp(route, "/scan/stream.jpg")) {
-        !strcmp(method, "GET") ? handle_stream(h, query) : send_text(h, 405, "use GET");    // HEAD would scan
+        !strcmp(method, "GET") ? handle_stream(h, query) : send_text(h, 405, "Use GET.");    // HEAD would scan
     } else if (!strcmp(route, "/scan/last")) {
-        post ? handle_last(h, query) : send_text(h, 405, "use POST");
+        post ? handle_last(h, query) : send_text(h, 405, "Use POST.");
     } else if (!strcmp(route, "/scan/last.jpg")) {
-        get ? handle_last_jpg(h, query) : send_text(h, 405, "use GET");
+        get ? handle_last_jpg(h, query) : send_text(h, 405, "Use GET.");
     } else if (!strcmp(route, "/scan/cancel")) {
         if (post) {
             scan_service_cancel();
             airprint_http_send(h, "200 OK", "application/json", "{\"ok\":true}", 11);
         } else {
-            send_text(h, 405, "use POST");
+            send_text(h, 405, "Use POST.");
         }
     } else {
         return false;

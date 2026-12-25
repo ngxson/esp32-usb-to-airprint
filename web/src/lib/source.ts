@@ -52,7 +52,7 @@ async function openPdf(blob: Blob): Promise<Source> {
     doc = await task.promise;
   } catch (e) {
     const name = (e as { name?: string }).name;
-    throw new Error(name === 'PasswordException' ? 'the PDF is password protected' : 'not a readable PDF');
+    throw new Error(name === 'PasswordException' ? 'This PDF requires a password. Select a PDF without a password.' : 'The browser cannot read this PDF.');
   }
   const pages: PageSize[] = [];
   for (let i = 1; i <= doc.numPages; i++) {
@@ -86,7 +86,7 @@ async function openImage(blob: Blob, dpi: number | null): Promise<Source> {
   try {
     bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
   } catch {
-    throw new Error('this browser cannot read that image');
+    throw new Error('The browser cannot read this image.');
   }
   const nominal = Math.max(bmp.width, bmp.height) / PAPERS.a4.hIn; // fills A4
   const ptPerPx = 72 / (dpi || nominal);
@@ -171,6 +171,6 @@ export async function renderThumb(src: Source, page: number, max: number, rot: R
 
 export function canvasBlob(c: HTMLCanvasElement, type = 'image/jpeg', quality = 0.85): Promise<Blob> {
   return new Promise((resolve, reject) =>
-    c.toBlob((b) => (b ? resolve(b) : reject(new Error('cannot encode the image'))), type, quality),
+    c.toBlob((b) => (b ? resolve(b) : reject(new Error('The browser cannot convert this image.'))), type, quality),
   );
 }

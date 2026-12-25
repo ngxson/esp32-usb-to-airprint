@@ -99,12 +99,12 @@
     try {
       const f = await exportPdf(pageItems(chosen), { paper: 'original', dpi: 200, fallback: 'a4' }, (d, t) => (progress = d / t));
       stopSelecting();
-      toast(`Saved ${f.name} to Files`, 'ok', [
+      toast(`PDF available in Files · ${f.name}`, 'ok', [
         { label: 'Print', run: () => openPrint(f) },
         { label: 'Download', run: () => download(f.blob, f.name) },
       ]);
     } catch (e) {
-      toast(`Could not make the PDF: ${(e as Error).message}`, 'error');
+      toast(`PDF error. ${(e as Error).message}`, 'error');
     } finally {
       busy = false;
     }
@@ -116,7 +116,7 @@
     busy = true;
     try {
       for (const f of chosen) await removeFile(f.id);
-      toast(`Deleted ${n} file${n === 1 ? '' : 's'}`);
+      toast(`${n} file${n === 1 ? '' : 's'} deleted.`);
       stopSelecting();
     } finally {
       busy = false;
@@ -128,7 +128,7 @@
     const arr = Array.from(list);
     for (const file of arr) {
       if (!isSupported(file.type, file.name)) {
-        toast(`${file.name}: only PDFs and images`, 'error');
+        toast(`${file.name} · Select a PDF or an image.`, 'error');
         continue;
       }
       uploading++;
@@ -160,13 +160,13 @@
   }
 
   async function rename(f: StoredFile) {
-    const name = prompt('New name', f.name);
+    const name = prompt('New file name', f.name);
     if (name) await renameFile(f.id, name);
   }
 
   async function toWork(f: StoredFile) {
     const n = await addFilesToWork([f]);
-    toast(`${n} page${n === 1 ? '' : 's'} added to Process`, 'ok', [{ label: 'Open', run: () => go('process') }]);
+    toast(`${n} page${n === 1 ? '' : 's'} in Page editor.`, 'ok', [{ label: 'Open', run: () => go('process') }]);
   }
 
   // the day is in the group's heading
@@ -197,7 +197,8 @@
   <div class="head row wrap">
     <div class="grow">
       <h1>Files</h1>
-      <p class="muted small">Kept in this browser only · {files.list.length} files · {formatSize(total)}</p>
+      <p class="muted small">{files.list.length} {files.list.length === 1 ? 'file' : 'files'} · {formatSize(total)}</p>
+      <p class="muted small">This browser stores your files on this device. Before you clear site data, download the files you need.</p>
     </div>
     {#if files.list.length}
       <button class="btn" class:on={selecting} onclick={() => (selecting ? stopSelecting() : (selecting = true))}>
@@ -205,13 +206,13 @@
       </button>
     {/if}
     <button class="btn primary" onclick={() => input.click()}>
-      {#if uploading}<LoaderCircle size={17} class="spin" />{:else}<Upload size={17} />{/if} Upload
+      {#if uploading}<LoaderCircle size={17} class="spin" />{:else}<Upload size={17} />{/if} Add files
     </button>
     <input bind:this={input} type="file" accept="application/pdf,image/*" multiple hidden onchange={onPick} />
   </div>
 
   <div class="seg filters">
-    {#each [['all', 'All'], ['scan', 'Scans'], ['upload', 'Uploads'], ['process', 'Made here']] as [k, label]}
+    {#each [['all', 'All'], ['scan', 'Scans'], ['upload', 'Imports'], ['process', 'PDF exports']] as [k, label]}
       <button class:on={filter === k} onclick={() => (filter = k as typeof filter)}>{label}</button>
     {/each}
   </div>
@@ -222,10 +223,10 @@
     <div class="card empty">
       <Inbox size={40} strokeWidth={1.4} />
       <div>
-        <b>No files yet</b>
-        <p class="small">Upload PDFs or pictures (or drop them here), or scan a page: it shows up here.</p>
+        <b>No files</b>
+        <p class="small">Select Add files to add a PDF or an image. You can also drag files here or scan a page.</p>
       </div>
-      <button class="btn" onclick={() => input.click()}><Upload size={17} /> Upload</button>
+      <button class="btn" onclick={() => input.click()}><Upload size={17} /> Add files</button>
     </div>
   {:else}
     {#each groups as g (g.key)}
@@ -237,8 +238,8 @@
         class:on={selecting && all}
         class:show={selecting}
         onclick={() => toggleDay(g.files)}
-        aria-label="{all && selecting ? 'Unselect' : 'Select'} all of {g.label}"
-        title="Select the whole day"><Check size={14} /></button
+        aria-label="{all && selecting ? 'Deselect' : 'Select'} all files for {g.label}"
+        title="Select all files for this date"><Check size={14} /></button
       >
       <h2>{g.label} <span class="muted small">{g.files.length}</span></h2>
     </div>
@@ -249,7 +250,7 @@
           <button
             class="thumb"
             onclick={() => (selecting ? toggle(f) : openViewer(f))}
-            aria-label={selecting ? `${n ? 'Unselect' : 'Select'} ${f.name}` : `Open ${f.name}`}
+            aria-label={selecting ? `${n ? 'Deselect' : 'Select'} ${f.name}` : `Open ${f.name}`}
             aria-pressed={selecting ? n > 0 : undefined}
           >
             {#if f.thumb}<img src={thumbUrl(f)} alt="" loading="lazy" />{/if}
@@ -273,7 +274,7 @@
                 >
                 {#if menu === f.id}
                   <div class="menu card" role="menu">
-                    <button onclick={() => toWork(f)}><Layers size={16} /> Add to Process</button>
+                    <button onclick={() => toWork(f)}><Layers size={16} /> Add to Page editor</button>
                     <DavButton files={[f]} />
                     <button onclick={() => rename(f)}><Pencil size={16} /> Rename</button>
                     <button class="danger" onclick={() => del(f)}><Trash2 size={16} /> Delete</button>
@@ -295,19 +296,19 @@
     {/each}
   {/if}
   {#if dragging}
-    <div class="overlay"><Upload size={36} /> Drop to add</div>
+    <div class="overlay"><Upload size={36} /> Release the files here</div>
   {/if}
   {#if selecting}
     <div class="bulk card">
       <div class="grow">
         <b>{chosen.length} selected</b>
         <div class="muted small">
-          {chosen.length ? 'The PDF keeps the order you picked them in.' : 'Tap files to pick them.'}
+          {chosen.length ? 'The PDF uses the sequence in which you select the files.' : 'Select the files for the PDF.'}
         </div>
         {#if busy && progress}<div class="bar"><div style:width={`${progress * 100}%`}></div></div>{/if}
       </div>
       <button class="btn ghost" onclick={selectAll} disabled={busy}>
-        {selected.length && shown.every((f) => selected.includes(f.id)) ? 'None' : 'All'}
+        {selected.length && shown.every((f) => selected.includes(f.id)) ? 'Deselect all' : 'Select all'}
       </button>
       <button class="btn danger" onclick={bulkDelete} disabled={!chosen.length || busy}><Trash2 size={17} /> Delete</button>
       <DavButton files={chosen} disabled={busy} />
@@ -327,6 +328,7 @@
     margin-bottom: 16px;
   }
   .filters {
+    flex-wrap:wrap;
     margin-bottom: 18px;
   }
   .grid {

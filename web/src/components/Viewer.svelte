@@ -55,11 +55,11 @@
 
   async function toWork() {
     const n = await addFilesToWork([file]);
-    toast(`${n} page${n === 1 ? '' : 's'} added to Process`, 'ok', [{ label: 'Open', run: () => go('process') }]);
+    toast(`${n} page${n === 1 ? '' : 's'} in Page editor.`, 'ok', [{ label: 'Open', run: () => go('process') }]);
   }
 
   async function del() {
-    if (!confirm(`Delete "${file.name}" from this browser?`)) return;
+    if (!confirm(`Delete "${file.name}" from Files in this browser?`)) return;
     await removeFile(file.id);
     onclose();
   }
@@ -80,7 +80,7 @@
       {formatSize(file.size)}{file.dpi ? ` · ${file.dpi} dpi` : ''}{file.width && !isPdf ? ` · ${file.width} × ${file.height} px` : ''}
     </span>
     <button class="btn ghost danger" onclick={del} aria-label="Delete"><Trash2 size={17} /></button>
-    <button class="btn" onclick={toWork}><Layers size={17} /> Process</button>
+    <button class="btn" onclick={toWork}><Layers size={17} /> Edit pages</button>
     <DavButton files={[file]} />
     <button class="btn" onclick={() => download(file.blob, file.name)}><Download size={17} /> Download</button>
     <button class="btn primary" onclick={print}><Printer size={17} /> Print</button>

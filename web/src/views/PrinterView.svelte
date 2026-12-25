@@ -1,4 +1,10 @@
 <script lang="ts">
+  import BoardPanel from '../components/BoardPanel.svelte';
+  let boardDpi = $state(0);
+  function updateDefault(value:number){
+    boardDpi=value;
+    try { localStorage.setItem('et-default',String(value)); } catch {}
+  }
   import Printer from '@lucide/svelte/icons/printer';
   import Upload from '@lucide/svelte/icons/upload';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
@@ -27,15 +33,15 @@
     if (!p.supported) return { text: 'Not supported', tone: 'warn' };
     if (!p.connected) return { text: 'Not connected', tone: 'warn' };
     if (p.reasons.some((r) => r.endsWith('-error'))) return { text: p.message, tone: 'err' };
-    if (p.state === 'processing') return { text: 'Printing', tone: 'busy' };
-    if (p.path === scannerPrinter()?.path && device.scan?.state === 'scanning') return { text: 'Scanning', tone: 'busy' };
+    if (p.state === 'processing') return { text: 'Print in progress', tone: 'busy' };
+    if (p.path === scannerPrinter()?.path && device.scan?.state === 'scanning') return { text: 'Scan in progress', tone: 'busy' };
     return { text: 'Ready', tone: 'ok' };
   }
 
   const REASONS: Record<string, string> = {
-    'marker-supply-low-warning': 'Ink is running low',
-    'marker-supply-empty-error': 'An ink cartridge is empty or missing',
-    'media-empty-error': 'Out of paper: load paper in the rear tray',
+    'marker-supply-low-warning': 'Low ink level',
+    'marker-supply-empty-error': 'The printer reports an ink supply error.',
+    'media-empty-error': 'No paper. Put paper in the rear tray.',
     'media-jam-error': 'Paper jam',
     'cover-open-error': 'The cover is open',
     'offline-report': 'The printer is not connected',
@@ -45,16 +51,23 @@
     return REASONS[r] || r.replace(/-(error|warning|report)$/, '').replace(/-/g, ' ');
   }
 
+  const jobErrors: Record<string,string> = {
+    'aborted-by-system': 'The server stopped the job. See the diagnostic log.',
+    'printer-stopped': 'The printer stopped. Make sure that the printer is ready.',
+    'document-format-error': 'The server cannot read the document. Try a PDF.',
+    'document-unprintable-error': 'The server cannot print this page. Select Letter or A4.'
+  };
+
   function inkColor(s: Supply): string {
     const cs = s.color.match(/#[0-9a-f]{6}/gi) || ['#888'];
     return cs.length > 1 ? `linear-gradient(90deg, ${cs.join(', ')})` : cs[0];
   }
 
   const STATE: Record<Job['state'], [string, string]> = {
-    pending: ['Waiting', 'busy'],
+    pending: ['In queue', 'busy'],
     held: ['Held', 'warn'],
-    processing: ['Printing', 'busy'],
-    completed: ['Done', 'ok'],
+    processing: ['Print in progress', 'busy'],
+    completed: ['Sent', 'ok'],
     canceled: ['Canceled', ''],
     aborted: ['Failed', 'err'],
   };
@@ -70,7 +83,7 @@
   }
 
   async function chooseFile(p: PrinterState) {
-    const [f] = await pickFiles('Choose a file to print', false);
+    const [f] = await pickFiles('Select a file to print', false);
     if (f) {
       selectPrinter(p.path);
       openPrint(f);
@@ -89,14 +102,14 @@
     const file = list?.[0];
     (e.target as HTMLInputElement).value = '';
     if (!file) return;
-    if (!isSupported(file.type, file.name)) return toast('Choose a PDF or an image', 'error');
+    if (!isSupported(file.type, file.name)) return toast('Select a PDF or an image.', 'error');
     const dest = target; // another printer's upload may start while this one is stored
     try {
       const f = await addFile({ name: file.name, blob: file, source: 'upload' });
       selectPrinter(dest);
       openPrint(f);
     } catch (err) {
-      toast(`Cannot open ${file.name}: ${(err as Error).message}`, 'error');
+      toast(`Cannot open ${file.name}. ${(err as Error).message}`, 'error');
     }
   }
 
@@ -107,12 +120,12 @@
     testing = true;
     try {
       const paper = sheetFromHmm(p.papers[0]);
-      const dpi = p.resolutions[p.resolutions.length - 1];
+      const dpi = boardDpi || p.resolutions[p.resolutions.length - 1];
       const info = [
         `Printer: ${p?.name || ''}`,
         `Model: ${p?.model || ''}`,
-        `Printed from ${location.host} on ${new Date().toLocaleString()}`,
-        `${paper.name}, ${dpi} dpi, gray. The frame is 5 mm inside the sheet.`,
+        `Print request from ${location.host} on ${new Date().toLocaleString()}`,
+        `${paper.name}, ${dpi} dpi, grayscale. The frame is 5 mm from each edge.`,
       ];
       const signal = new AbortController().signal;
       const doc = await renderJob(
@@ -122,9 +135,9 @@
         signal,
       );
       await sendJob(doc, 'Test page', p.path, () => {}, signal);
-      toast('Test page printed', 'ok');
+      toast('The server sent the test page to the printer.', 'ok');
     } catch (e) {
-      toast(`Test page failed: ${(e as Error).message}`, 'error');
+      toast(`Test page error. ${(e as Error).message}`, 'error');
     } finally {
       testing = false;
     }
@@ -133,9 +146,9 @@
   async function identify(p: PrinterState | undefined) {
     try {
       await identifyPrinter(p?.path || DEFAULT_PATH);
-      toast('The light on the printer box flashes blue', 'ok');
+      toast('Identification request sent. See the serial console.', 'ok');
     } catch (e) {
-      toast(`Failed: ${(e as Error).message}`, 'error');
+      toast(`Identification error. ${(e as Error).message}`, 'error');
     }
   }
 
@@ -143,9 +156,9 @@
     try {
       const r = await cancelJob(id, p.path);
       if (!statusOk(r.status)) throw new Error(statusText(r));
-      toast('Canceling: the sheet is finished and ejected');
+      toast('Cancel request sent. The printer can still eject the current sheet.');
     } catch (e) {
-      toast(`Cannot cancel: ${(e as Error).message}`, 'error');
+      toast(`Cannot cancel the job. ${(e as Error).message}`, 'error');
     }
   }
 </script>
@@ -157,10 +170,10 @@
       <div class="grow">
         <div class="row wrap">
           <h1 class="ellipsis">Printer</h1>
-          <span class="pill {device.loaded ? 'err' : ''}"><span class="dot"></span>{device.loaded ? 'Unavailable' : 'Connecting…'}</span>
+          <span class="pill {device.loaded ? 'err' : ''}"><span class="dot"></span>{device.loaded ? 'Unavailable' : 'Connection in progress'}</span>
         </div>
         <div class="actions row wrap">
-          <button class="btn ghost" onclick={() => identify(undefined)} disabled={!device.online}><Lightbulb size={17} /> Identify</button>
+          <button class="btn ghost" onclick={() => identify(undefined)} disabled={!device.online}><Lightbulb size={17} /> Identify server</button>
         </div>
       </div>
     </section>
@@ -177,19 +190,19 @@
           <span class="pill {st.tone}"><span class="dot"></span>{st.text}</span>
         </div>
         {#if !p.supported}
-          <p class="muted">{p.device || 'This printer'}: not supported. Nothing can be printed on it.</p>
+          <p class="muted">{p.device || 'This printer'} · This server does not support this printer.</p>
           {#if p === shown[0]}
             <div class="actions row wrap">
-              <button class="btn ghost" onclick={() => identify(p)} disabled={!device.online}><Lightbulb size={17} /> Identify</button>
+              <button class="btn ghost" onclick={() => identify(p)} disabled={!device.online}><Lightbulb size={17} /> Identify server</button>
             </div>
           {/if}
         {:else}
           <p class="muted">
-            {p.model}{p.color ? '' : ' · black and white'}{p.connected && p.message && p.message !== st.text ? ` · ${p.message}` : ''}
+            {p.model}{p.color ? '' : ' · grayscale'}{p.connected && p.message && p.message !== st.text ? ` · ${p.message}` : ''}
           </p>
           <div class="actions row wrap">
             <button class="btn primary" onclick={() => chooseUpload(p)} disabled={!p.connected || !p.present}>
-              <Upload size={17} /> Upload &amp; print
+              <Upload size={17} /> Print a file
             </button>
             <button class="btn" onclick={() => chooseFile(p)} disabled={!p.connected || !p.present}>
               <FolderOpen size={17} /> Print from Files
@@ -198,13 +211,16 @@
               <FileCheck size={17} /> Print test page
             </button>
             {#if p === shown[0]}
-              <button class="btn ghost" onclick={() => identify(p)} disabled={!device.online}><Lightbulb size={17} /> Identify</button>
+              <button class="btn ghost" onclick={() => identify(p)} disabled={!device.online}><Lightbulb size={17} /> Identify server</button>
             {/if}
           </div>
         {/if}
       </div>
     </section>
 
+    {#if p === shown[0] && p.model.toLowerCase().includes('et-2400')}
+      <BoardPanel onDpi={updateDefault}/>
+    {/if}
     {#if p.supported && p.reasons.length}
       <section class="card card-pad alerts">
         {#each p.reasons as r}
@@ -222,7 +238,7 @@
           <div class="grow">
             <h2 class="ellipsis">{active.name}</h2>
             <p class="muted small">
-              {active.state === 'pending' ? 'Waiting for the document' : `Page ${active.pages + 1}`} · {formatSize(active.bytes)}
+              {active.state === 'pending' ? 'Document pending' : `Page ${active.pages + 1}`} · {formatSize(active.bytes)}
               received{active.user ? ` · from ${active.user}` : ''}
             </p>
           </div>
@@ -246,10 +262,10 @@
               </div>
             {/each}
           </div>
-          <p class="muted small">Refilled cartridges report "unknown".</p>
+          <p class="muted small">Some printers cannot report the ink level after a refill.</p>
         {:else}
           <p class="muted">
-            {p.connected ? `The printer has not reported its ${p.color ? 'ink' : 'toner'} yet.` : 'No printer connected.'}
+            {p.connected ? `The printer does not show ${p.color ? 'ink' : 'toner'} levels.` : 'No printer connected.'}
           </p>
         {/if}
       </section>
@@ -267,12 +283,13 @@
                     {[`${j.pages} page${j.pages === 1 ? '' : 's'}`, ago(j.time), j.user].filter(Boolean).join(' · ')}
                   </div>
                 </div>
+                {#if j.state==='aborted'}<span class="small err">{jobErrors[j.reason] || 'See the diagnostic log for this job.'}</span>{/if}
                 <span class="pill {tone}">{label}</span>
               </li>
             {/each}
           </ul>
         {:else}
-          <p class="muted">No jobs since the printer box started.</p>
+          <p class="muted">No print jobs since the last server start.</p>
         {/if}
       </section>
     {/if}
@@ -283,8 +300,7 @@
   <section class="card card-pad tips">
     <h2>Other ways to print</h2>
     <p class="muted small">
-      iPhone, iPad and Mac: AirPrint (Share → Print). Android: the default print service. The button on the printer
-      box scans a page into Files; press it twice for a test page, hold it to cancel.
+      On an iPhone or iPad, select Share, then Print. On a Mac, select File, then Print. On Android, use the default print service.
     </p>
   </section>
 </div>

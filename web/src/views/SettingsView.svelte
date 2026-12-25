@@ -55,29 +55,28 @@
 <form class="card" onsubmit={e => { e.preventDefault(); void save(); }}>
   <h2>WebDAV uploads</h2>
   {#if locked && !pending && !error}
-    <p class="small">Managed by environment variables. {saved ? 'Edit .env and rebuild to change these settings.' : 'Invalid or incomplete WebDAV settings. Check .env and rebuild.'}</p>
+    <p class="small">Environment variables control these settings. {saved ? 'Edit the .env file. Then build the firmware again.' : 'Correct the WebDAV settings in the .env file. Then build the firmware again.'}</p>
   {:else if !locked}
-    <p class="small muted">Copy the WebDAV URL from Nextcloud Files settings. Use an app password.
-      Settings go over HTTP to the ESP32, so use a trusted network.</p>
+    <p class="small muted">Use only a trusted network. HTTP does not encrypt your password. Copy the WebDAV URL from Nextcloud Files. Use an app password.</p>
   {/if}
   <fieldset disabled={pending || locked}>
     <label>WebDAV URL<input type="url" required bind:value={url} placeholder="https://cloud.example.com/remote.php/dav/files/alex/" /></label>
     <label>Username<input required bind:value={user} autocomplete="off" /></label>
     <label>App password<input type="password" autocomplete="new-password" bind:value={password}
-      required={saved !== identity} placeholder={locked && saved ? 'Configured in environment' : saved === identity ? 'Leave blank to keep saved password' : ''} /></label>
+      required={saved !== identity} placeholder={locked && saved ? 'Configured in environment' : saved === identity ? 'Leave empty to keep the password' : ''} /></label>
     <label>Upload folder<input bind:value={folder} placeholder="Scans" /></label>
-    <p class="small muted">Use an existing folder, or leave empty for the WebDAV root.</p>
-    <label class="row"><input type="checkbox" bind:checked={auto} /> Auto upload scans to WebDAV</label>
-    <p class="small muted">Includes button and web scans. Keep this page open for 600 dpi scans.</p>
+    <p class="small muted">Enter the name of an existing folder. For the WebDAV root, leave this field empty.</p>
+    <label class="row"><input type="checkbox" bind:checked={auto} /> Automatic WebDAV upload</label>
+    <p class="small muted">For scans at 600 dpi, keep this page open until the upload stops.</p>
     <div class="row">
       <button class="btn primary" type="submit">Save</button>
       {#if saved}<button class="btn danger" type="button" onclick={() => save(true)}>Remove credentials</button>{/if}
     </div>
   </fieldset>
   {#if error}<p class="err">{error}</p>{/if}
-  {#if error && locked && !pending}<button class="btn" type="button" onclick={load}>Retry</button>{/if}
-  {#if device.dav?.busy}Uploading…
-  {:else if last}<p>Last upload: {last < 0 ? 'connection failed' : last === 412 ? 'file already exists' : `HTTP ${last}`}</p>{/if}
+  {#if error && locked && !pending}<button class="btn" type="button" onclick={load}>Try again</button>{/if}
+  {#if device.dav?.busy}Upload in progress
+  {:else if last}<p>Last upload · {last < 0 ? 'no connection' : last === 412 ? 'file already exists' : `HTTP ${last}`}</p>{/if}
 </form>
 
 <style>

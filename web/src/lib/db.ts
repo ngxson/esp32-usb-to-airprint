@@ -1,6 +1,6 @@
 // IndexedDB: the browser's file store. Everything stays on this device.
 //   files  {id, name, type, size, created, source, blob, thumb, ...}
-//   kv     small values (the Process workspace, imported scan ids)
+//   kv     small values (the Page editor workspace, imported scan ids)
 
 const DB_NAME = 'printer-web';
 const VERSION = 1;
@@ -33,7 +33,7 @@ function open(): Promise<IDBDatabase> {
     };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
-    r.onblocked = () => reject(new Error('the file store is open in an older tab; close it and reload'));
+    r.onblocked = () => reject(new Error('Close the other tabs for this dashboard. Then reload this page.'));
   });
   return dbp;
 }

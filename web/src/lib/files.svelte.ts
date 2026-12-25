@@ -31,7 +31,7 @@ export async function loadFiles() {
     all.sort((a, b) => b.created - a.created);
     files.list = all;
   } catch (e) {
-    files.error = `Cannot open the file store: ${(e as Error).message}`;
+    files.error = `Cannot open browser storage. ${(e as Error).message}`;
   }
   files.loaded = true;
 }

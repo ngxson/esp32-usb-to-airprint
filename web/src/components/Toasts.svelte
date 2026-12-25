@@ -5,7 +5,7 @@
 
 <div class="toasts" aria-live="polite">
   {#each ui.toasts as t (t.id)}
-    <div class="toast {t.kind}">
+    <div class="toast {t.kind}" class:actions={t.actions.length>0}>
       <span class="grow">{t.text}</span>
       {#each t.actions as a}
         <button
@@ -30,10 +30,20 @@
     bottom: max(18px, env(safe-area-inset-bottom));
     z-index: 100;
     display: grid;
+    grid-template-columns: minmax(0,1fr);
+    pointer-events: none;
     gap: 8px;
     width: min(420px, calc(100vw - 24px));
   }
+  .toast .grow {min-width:0; overflow-wrap:anywhere;}
+  .toast.actions {
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr)) auto;
+  }
+  .actions .grow {grid-column:1 / 4;}
+  .actions .icon-btn {grid-row:1;grid-column:4;}
   .toast {
+    pointer-events:auto;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -71,14 +81,27 @@
       opacity: 0;
     }
   }
-  /* phones: at the top, clear of the full-screen dialogs' buttons */
+  /* Reserve space above the mobile page so notifications do not cover the toolbar. */
   @media (max-width: 760px) {
     .toasts {
-      right: 12px;
-      left: 12px;
-      bottom: auto;
-      top: max(12px, env(safe-area-inset-top));
-      width: auto;
+      position:relative;
+      left:auto;
+      bottom:auto;
+      order:-1;
+      flex:none;
+      max-height:32dvh;
+      overflow:auto;
+      width:auto;
+      pointer-events:auto;
+    }
+    .toasts:has(.toast) {
+      padding: max(8px, env(safe-area-inset-top)) 12px 6px;
+    }
+    :global(#app:has(.backdrop)) .toasts {
+      position:fixed;
+      left:0;
+      right:0;
+      top:0;
     }
   }
 </style>

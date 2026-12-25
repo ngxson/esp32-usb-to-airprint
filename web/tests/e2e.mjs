@@ -55,20 +55,20 @@ try {
   await page.locator('.tile', { hasText: 'document-a4.pdf' }).getByRole('button', { name: 'Print' }).click();
   await page.locator('canvas.sheet').waitFor();
   await page.getByPlaceholder(/All \d+ pages/).fill('1-2');
-  await page.getByRole('button', { name: 'Fast · 300 dpi' }).click();
+  await page.getByRole('button', { name: '300 dpi' }).click();
   await page.locator('.modal').getByRole('button', { name: 'A4', exact: true }).click();
   await shot(page, 'print-dialog');
   await page.locator('footer').getByRole('button', { name: /^Print/ }).click();
-  await page.getByText(/Printed 2 pages of document-a4.pdf/).waitFor({ timeout: 120000 });
+  await page.getByText(/document-a4.pdf · The server sent 2 pages/).waitFor({ timeout: 120000 });
   assert.equal(jobs().length, before + 1, 'one job written by the server');
   step('print: 2 pages at 300 dpi sent as URF over IPP');
 
   // print the photo in colour at 600 dpi, fit
   await page.locator('.tile', { hasText: 'color.jpg' }).getByRole('button', { name: 'Print' }).click();
   await page.locator('canvas.sheet').waitFor();
-  await page.getByRole('button', { name: 'Standard · 600 dpi' }).click();
+  await page.getByRole('button', { name: '600 dpi' }).click();
   await page.locator('footer').getByRole('button', { name: /^Print/ }).click();
-  await page.getByText(/Printed 1 page of color.jpg/).waitFor({ timeout: 180000 });
+  await page.getByText(/color.jpg · The server sent 1 page/).waitFor({ timeout: 180000 });
   step('print: photo at 600 dpi');
 
   // the live state: printers[] (slot 0 at /ipp/print), the scan
@@ -94,7 +94,7 @@ try {
     }
     await shot(page, 'print-dialog-2');
     await page.locator('footer').getByRole('button', { name: /^Print/ }).click();
-    await page.getByText(/Printed 1 page of document-a4.pdf/).waitFor({ timeout: 120000 });
+    await page.getByText(/document-a4.pdf · The server sent 1 page/).waitFor({ timeout: 120000 });
     assert.equal(jobs().length, n + 1, 'one job written for the second printer');
     const after = await (await fetch(BASE + '/api/state')).json();
     assert.ok(after.printers[1].jobs.some((j) => j.state === 'completed'), 'the job is on the second printer');
@@ -113,7 +113,7 @@ try {
   await page.locator('.beam').waitFor();
   await page.waitForTimeout(1500);
   await shot(page, 'scanning');
-  await page.getByText('Scan saved to Files').waitFor({ timeout: 120000 });
+  await page.getByText('Scan available in Files.').waitFor({ timeout: 120000 });
   await page.getByRole('button', { name: 'Print a copy' }).waitFor();
   step('scan: live preview, saved to Files');
   await shot(page, 'scanned');
@@ -145,7 +145,7 @@ try {
     await other.getByText(/started from the button/).waitFor({ timeout: 20000 });
     await other.waitForTimeout(1500);
     await shot(other, 'button-scan');
-    await other.getByText('Scan saved to Files').waitFor({ timeout: 120000 });
+    await other.getByText('Scan available in Files.').waitFor({ timeout: 120000 });
     let counts = 0;
     for (let i = 0; i < 20 && counts <= scansBefore; i++) {
       await page.waitForTimeout(500);
@@ -165,7 +165,7 @@ try {
   await page.locator('.modal .tile', { hasText: /Scan \d{4}/ }).first().click();
   await page.getByRole('button', { name: /^Add 2/ }).click();
   await page.locator('.item').nth(3).waitFor();
-  await page.locator('.item').first().getByRole('button', { name: 'Rotate right' }).click();
+  await page.locator('.item').first().getByRole('button', { name: 'Turn right' }).click();
   await page.getByRole('button', { name: 'ID card copy' }).first().click();
   await page.locator('.modal').getByRole('button', { name: 'From Files', exact: true }).first().click();
   await page.locator('.modal .tile', { hasText: 'color.jpg' }).click();
@@ -176,7 +176,7 @@ try {
   await page.waitForTimeout(1500);
   await shot(page, 'process');
   await page.getByRole('button', { name: 'Save as PDF' }).click();
-  await page.getByText(/Saved Document .*\.pdf to Files/).waitFor({ timeout: 120000 });
+  await page.getByText(/PDF available in Files · Document .*\.pdf/).waitFor({ timeout: 120000 });
   step('process: rotated pages + ID card exported as a PDF');
 
   // the exported PDF opens in the viewer and in the print dialog

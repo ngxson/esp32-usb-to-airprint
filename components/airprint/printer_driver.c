@@ -1,4 +1,7 @@
 // Helpers shared by every printer driver (printer_driver.h).
+#ifdef ET2400_PORT
+#include "et_port.h"
+#endif
 #include "printer_driver.h"
 
 #include <stdio.h>
@@ -19,6 +22,9 @@ void printer_driver_urf(const printer_driver_t *d, char *buf, size_t n)
 {
     // V1.4, one copy, 8-bit gray (+ sRGB), the resolutions, plain paper, 3 qualities
     int lo = d->resolutions[0], hi = d->resolutions[d->nresolutions - 1];
+#ifdef ET2400_PORT
+    lo = hi = et_dpi();
+#endif
     char rs[24];
     if (lo == hi)
         snprintf(rs, sizeof(rs), "%d", lo);

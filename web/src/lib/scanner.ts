@@ -2,6 +2,6 @@
 // the firmware does not drive (printer_driver_t.scanner).
 export function noScannerMessage(printerConnected: boolean | undefined, model?: string): string {
   return printerConnected
-    ? `The ${model || 'printer'}'s scanner is not supported; printing works.`
-    : 'No scanner: is the printer on and connected?';
+    ? `No scanner support for ${model || 'this printer'}. You can still print.`
+    : 'No scanner connection. Make sure that the printer is on and the USB cable is connected.';
 }

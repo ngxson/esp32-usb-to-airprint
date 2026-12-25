@@ -1,3 +1,6 @@
+#ifdef ET2400_PORT
+#include "et_port.h"
+#endif
 #include "airprint_esp.h"
 
 #include <pthread.h>
@@ -115,7 +118,7 @@ static void get_status(void *ctx, airprint_status_t *st)
     st->busy = usb_printer_job_active(s->slot) && !s->job_running;     // local test page or scan
     bool scanning = usb_scanner_active() && usb_scanner_slot() == s->slot;
     if (scanning)
-        snprintf(st->message, sizeof(st->message), "Scanning");
+        snprintf(st->message, sizeof(st->message), "Scan in progress");
 
     // the printer's own status (reasons, message, ink) as its driver reads it
     usb_printer_status_t cs;
@@ -129,7 +132,7 @@ static void get_status(void *ctx, airprint_status_t *st)
     if (!s->job_running && !scanning && usb_printer_port_status(s->slot, &port) == ESP_OK && (port & 0x20) &&
         !strstr(d, "MediaEmpty")) {
         add_reason(st, "media-empty-error");
-        snprintf(st->message, sizeof(st->message), "Out of paper");
+        snprintf(st->message, sizeof(st->message), "No paper");
     }
 }
 
@@ -152,7 +155,11 @@ static int job_open(void *ctx)
 static int job_write(void *ctx, const uint8_t *data, size_t len)
 {
     slot_t *s = ctx;
-    return usb_printer_write(s->slot, data, len) == ESP_OK ? 0 : -1;
+    esp_err_t rc = usb_printer_write(s->slot, data, len);
+#ifdef ET2400_PORT
+    if (rc != ESP_OK) et_record("usb",0,rc,0,0,0,0);
+#endif
+    return rc == ESP_OK ? 0 : -1;
 }
 
 static int job_sync(void *ctx, const char *what)
@@ -167,6 +174,9 @@ static int job_close(void *ctx, bool ok)
     // sends the job's last bytes (a cancel may still need the timer), and
     // resets the printer after a failure before releasing it
     bool sent = usb_printer_job_end(s->slot, !ok) == ESP_OK;
+#ifdef ET2400_PORT
+    if (!sent && ok) et_record("flush",0,0,0,0,0,0);
+#endif
     esp_timer_stop(s->cancel_timer);
     s->job_running = false;
     return sent ? 0 : -1;
@@ -331,11 +341,18 @@ static bool scan_available(void *ctx)
 
 static int scan_protocol(void *ctx)
 {
+#ifdef ET2400_PORT
+    return PRINTER_SCANNER_EPSON;
+#else
     return print_job_driver(usb_scanner_slot())->scanner;
+#endif
 }
 
 static int scan_open(void *ctx)
 {
+#ifdef ET2400_PORT
+    if (et_maintenance()) return -1;
+#endif
     esp_err_t err = usb_scanner_begin();
     if (err != ESP_OK)
         ESP_LOGW(TAG, "scanner not available: %s", esp_err_to_name(err));
@@ -369,6 +386,9 @@ static void scan_sleep(void *ctx, int ms)
 
 static bool http_handler(void *ctx, airprint_http_t *h, const char *method, const char *path)
 {
+#ifdef ET2400_PORT
+    if (et_http(h,method,path)) return true;
+#endif
     return web_http(h, method, path);
 }
 
@@ -394,6 +414,9 @@ static bool slot_visible(int slot);
 // interface (else printer 0), when its model has one
 static bool owns_scanner(const slot_t *s)
 {
+#ifdef ET2400_PORT
+    if (usb_scanner_slot()!=s->slot) return false;
+#endif
     return s->slot == s_scan_slot && s->cfg.driver && s->cfg.driver->scanner && slot_visible(s->slot);
 }
 
@@ -739,6 +762,17 @@ void airprint_esp_driver_changed(void)
     xSemaphoreGive(s_identity_lock);
 }
 
+#ifdef ET2400_PORT
+void et_refresh(void)
+{
+    if (!s_identity_lock) return;
+    xSemaphoreTake(s_identity_lock, portMAX_DELAY);
+    mdns_service_remove_all();
+    announce(s_hostname);
+    xSemaphoreGive(s_identity_lock);
+}
+
+#endif
 static void slot_init(slot_t *s, int slot)
 {
     s->slot = slot;

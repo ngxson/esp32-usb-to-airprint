@@ -101,11 +101,11 @@ test('two printers', () => {
   assert.equal(pickPrinter(busy.printers, null)?.id, 1);
   assert.equal(
     summaryLine(busy.printers, false),
-    'canon-mg2500: Printer not connected · brother-hl2140: Printing · page 2',
+    'canon-mg2500: Printer not connected · brother-hl2140: Print job · Page 2',
   );
   // a scan only keeps the printer with the scanner busy
   assert.equal(statusLine(busy.printers[0], true), 'Printer not connected');
-  assert.equal(statusLine({ ...busy.printers[0], connected: true }, true), 'Busy scanning');
+  assert.equal(statusLine({ ...busy.printers[0], connected: true }, true), 'Scan in progress');
   assert.equal(statusLine({ ...st.printers[1] }, true), 'Ready');
 });
 

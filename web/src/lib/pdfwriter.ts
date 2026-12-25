@@ -1,4 +1,4 @@
-// A minimal PDF writer: pages made of JPEG images (what the Process tab
+// A minimal PDF writer: pages made of JPEG images (what the Page editor tab
 // exports). Images are embedded as they are (DCTDecode), no re-encoding.
 
 export interface PdfImage {

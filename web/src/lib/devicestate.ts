@@ -168,8 +168,8 @@ export function statusLine(p: PrinterState, scanning: boolean): string {
   if (!p.supported) return `${p.device || 'This printer'}: not supported`;
   if (!p.connected) return 'Printer not connected';
   const job = p.jobs.find((j) => j.id === p.active);
-  if (job && job.state === 'processing') return `Printing · page ${job.pages + 1}`;
-  if (scanning && p.scanner) return 'Busy scanning';
+  if (job && job.state === 'processing') return `Print job · Page ${job.pages + 1}`;
+  if (scanning && p.scanner) return 'Scan in progress';
   if (p.reasons.some((r) => r.endsWith('-error'))) return p.message;
   const low = p.supplies.find((s) => s.level >= 0 && s.level <= 10);
   return low ? `Ready · ${low.name} ${p.color ? 'ink' : 'toner'} low` : 'Ready';

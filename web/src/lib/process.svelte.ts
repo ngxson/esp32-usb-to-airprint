@@ -1,4 +1,4 @@
-// The Process tab: a list of pages put together from Files (rotated,
+// The Page editor tab: a list of pages put together from Files (rotated,
 // cropped) and ID card copies, exported as one PDF.
 
 import * as db from './db';
@@ -203,7 +203,7 @@ export async function exportPdf(
     pages.push({ w: sheet.w, h: sheet.h, images });
     progress(++done, items.length);
   }
-  if (!pages.length) throw new Error('nothing to export');
+  if (!pages.length) throw new Error('Add a page before you save the PDF.');
   const name = `Document ${stamp()}.pdf`;
   const blob = buildPdf(pages, name.replace(/\.pdf$/, ''));
   return addFile({ name, blob, source: 'process' });

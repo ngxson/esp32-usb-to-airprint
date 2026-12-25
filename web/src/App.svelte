@@ -19,7 +19,7 @@
 
   const ROUTES = ['printer', 'scanner', 'files', 'process', 'settings'] as const;
   type Route = (typeof ROUTES)[number];
-  const TITLES: Record<Route, string> = { printer: 'Printer', scanner: 'Scanner', files: 'Files', process: 'Process', settings: 'Settings' };
+  const TITLES: Record<Route, string> = { printer: 'Printer', scanner: 'Scanner', files: 'Files', process: 'Page editor', settings: 'Settings' };
 
   let hash = $state(location.hash);
   let narrow = $state(false);
@@ -127,8 +127,12 @@
     font-size: 1.1rem;
   }
   @media (max-width: 760px) {
+    :global(#app) {display:flex;flex-direction:column;}
     .app {
-      grid-template-columns: 1fr;
+      min-height:0;
+      flex:1;
+      grid-template-rows:minmax(0,1fr);
+      grid-template-columns: minmax(0,1fr);
     }
     .app:not(.home) :global(.sidebar) {
       display: none;

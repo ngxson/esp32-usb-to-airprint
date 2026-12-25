@@ -51,13 +51,14 @@
   const statusText = $derived.by(() => {
     if (!st) return '';
     if (scanning) {
-      const who = st.source && st.source !== 'web' && st.source !== 'stream' ? ` · started from ${sourceLabel(st.source)}` : '';
-      if (!st.lines) return `Warming up and calibrating…${who}`;
-      return `Scanning ${Math.round(progress * 100)}% · ${formatSize(scanUi.received || st.bytes)}${who}`;
+      const who = st.source && st.source !== 'web' && st.source !== 'stream' ? ` · ${sourceLabel(st.source)}` : '';
+      if (!st.lines && st.bytes) return `Scan data · ${formatSize(st.bytes)}`;
+      if (!st.lines) return `Scanner preparation${who}`;
+      return `Scan · ${Math.round(progress * 100)}% · ${formatSize(scanUi.received || st.bytes)}${who}`;
     }
-    if (st.state === 'failed') return `Scan failed: ${st.error}`;
+    if (st.state === 'failed') return `Scan error. ${st.error}`;
     if (st.state === 'canceled') return 'Canceled';
-    if (st.state === 'done') return `Done: ${st.width} × ${st.height} pixels at ${st.dpi} dpi in ${Math.round(st.elapsed)} s`;
+    if (st.state === 'done') return `Scan completed · ${st.width} × ${st.height} pixels at ${st.dpi} dpi in ${Math.round(st.elapsed)} s`;
     return '';
   });
 
@@ -90,7 +91,7 @@
         <button class:on={paper === 'card'} onclick={() => (paper = 'card')} disabled={scanning}>ID card</button>
       </div>
       {#if paper === 'card'}
-        <p class="muted small">Put the card in the corner of the glass, by the arrow. Only that corner is scanned, which is quick.</p>
+        <p class="muted small">Put the card face down at the arrow on the scanner glass. Only this area appears in the image.</p>
       {/if}
     </div>
     <div class="field">
@@ -101,7 +102,7 @@
         {/each}
       </div>
       <p class="muted small">
-        {#if dpi === 150}Quick, for reading on screen.{:else if dpi === 300}Documents and copies.{:else}Photos. Slow, and only this browser receives it: keep this page open.{/if}
+        {#if dpi === 150}Use 150 dpi for a preview.{:else if dpi === 300}Use 300 dpi for documents and copies.{:else}Use 600 dpi for photos. Keep this page open until the scan stops. Only this browser receives the image.{/if}
       </p>
     </div>
     <div class="go">
@@ -119,14 +120,16 @@
     </div>
     {#if device.loaded && !scanAvailable()}
       {@const owner = scannerPrinter() ?? visiblePrinters().find((p) => p.connected)}
-      <p class="err small">{noScannerMessage(owner?.connected, owner?.model)}</p>
+      <p class="err small">{owner?.connected && owner?.model?.toLowerCase().includes('et-2400') ? 'No USB scanner connection. Connect the USB cable again.' : noScannerMessage(owner?.connected, owner?.model)}</p>
     {:else if printerBusy}
-      <p class="muted small">The printer is printing; scan when it is done.</p>
+      <p class="muted small">Wait until the printer is ready. Then start the scan.</p>
     {/if}
-    {#if st?.button}
+    {#if visiblePrinters().some(p=>p.model.toLowerCase().includes('et-2400'))}
+      <p class="muted small hint">Put the original face down on the scanner glass. Other users with access to this server can start a scan or get the image.</p>
+    {:else if st?.button}
       <p class="muted small hint">
-        The button on the printer box scans too ({st.button.paper === 'letter' ? 'Letter' : 'A4'}, {st.button.dpi} dpi).
-        Every open page receives the scan.
+        The scan button on the print server starts a scan ({st.button.paper === 'letter' ? 'Letter' : 'A4'}, {st.button.dpi} dpi).
+        Each open dashboard receives the image.
       </p>
     {/if}
   </section>
@@ -138,7 +141,7 @@
       {:else}
         <div class="placeholder muted">
           <ScanLine size={36} strokeWidth={1.4} />
-          <span>{scanning ? 'Warming up…' : 'The page appears here while it is scanned'}</span>
+          <span>{scanning ? 'Scanner preparation' : 'Scan preview'}</span>
         </div>
       {/if}
       {#if scanning}
@@ -159,8 +162,8 @@
             class="btn"
             onclick={async () => {
               await addFilesToWork([f]);
-              toast('Added to Process', 'ok', [{ label: 'Open', run: () => go('process') }]);
-            }}><Layers size={17} /> Process</button
+              toast('Scan available in Page editor.', 'ok', [{ label: 'Open', run: () => go('process') }]);
+            }}><Layers size={17} /> Edit pages</button
           >
           <button class="btn ghost" onclick={() => download(f.blob, f.name)}><Download size={17} /> Download</button>
           <DavButton files={[f]} />

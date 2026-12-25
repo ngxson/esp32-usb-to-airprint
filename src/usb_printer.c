@@ -586,9 +586,15 @@ static bool open_device(printer_t *p, uint8_t addr)
         p->claimed = true;
         p->scan_stuck = false;
         p->out_failed = USB_TRANSFER_STATUS_COMPLETED;
+        // Never claim the second Epson vendor interface (ff/aa/01).
+#ifdef ET2400_PORT
+        if (info.vid == 0x04b8 && info.pid == 0x11b5 && find_scanner_interface(p, cfg) &&
+            p->scan_intf == 0 && p->scan_ep_out == 0x01 && p->scan_ep_in == 0x82) {
+#else
         // only Canon's vendor interface speaks the pixma protocol: claiming another
         // maker's (HP's ff/cc/00 scan interface) would cost USB host channels (8 in all)
         if (info.vid == CANON_VID && find_scanner_interface(p, cfg)) {
+#endif
             err = usb_host_interface_claim(s_host.client, p->dev, p->scan_intf, 0);
             p->scan_claimed = err == ESP_OK;
             if (p->scan_claimed)
@@ -762,6 +768,17 @@ static void lib_task(void *arg)
 // ---------------------------------------------------------------------------
 // public API
 
+#if CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
+// Some prebuilt ESP-IDF configurations require a non-null enumeration filter.
+// Keep the default configuration and let the interface/driver checks run later.
+static bool accept_descriptor(const usb_device_desc_t *desc, uint8_t *config)
+{
+    (void)desc;
+    *config = 1;
+    return true;
+}
+#endif
+
 esp_err_t usb_printer_start(usb_printer_conn_cb_t cb, usb_printer_accept_cb_t accept)
 {
     s_host.conn_cb = cb;
@@ -779,7 +796,12 @@ esp_err_t usb_printer_start(usb_printer_conn_cb_t cb, usb_printer_accept_cb_t ac
             return ESP_ERR_NO_MEM;
     }
 
-    const usb_host_config_t host_cfg = {.skip_phy_setup = false, .intr_flags = ESP_INTR_FLAG_LEVEL1};
+    const usb_host_config_t host_cfg = {
+        .skip_phy_setup = false, .intr_flags = ESP_INTR_FLAG_LEVEL1,
+#if CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
+        .enum_filter_cb = accept_descriptor,
+#endif
+    };
     ESP_RETURN_ON_ERROR(usb_host_install(&host_cfg), TAG, "usb_host_install");
     if (xTaskCreate(lib_task, "usb_lib", 4096, NULL, 6, NULL) != pdPASS)
         return ESP_ERR_NO_MEM;

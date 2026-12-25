@@ -51,7 +51,7 @@
   }
 
   async function fromFiles(side: 'front' | 'back') {
-    const [f] = await pickFiles(`Choose the ${side} of the card`, false);
+    const [f] = await pickFiles(`Select the image for the ${side} of the card`, false);
     if (f) set(side, await autoRef(f));
   }
 
@@ -60,10 +60,10 @@
     try {
       const sid = await startKept('card', 300);
       const f = await whenSaved(sid);
-      if (!f) throw new Error(device.scan?.error || 'the scan did not finish');
+      if (!f) throw new Error(device.scan?.error || 'The scanner did not complete the scan.');
       set(side, await autoRef(f));
     } catch (e) {
-      toast(`Scan failed: ${(e as Error).message}`, 'error');
+      toast(`Scan error. ${(e as Error).message}`, 'error');
     } finally {
       scanning = '';
     }
@@ -79,8 +79,10 @@
     <div class="layout">
       <div class="sides">
         <p class="muted small">
-          Both sides of a card on one sheet, at the card's real size. Put the card in the corner of the glass by the
-          arrow and scan the front, then turn it over and scan the back. Or use pictures from Files.
+          <span>The PDF shows both sides on one page, with the front above the back.</span>
+          <span>Put the front of the card face down at the arrow on the scanner glass.</span>
+          <span>Select Scan front. Put the back of the card face down. Select Scan back.</span>
+          <span>To use an image for either side, select From Files.</span>
         </p>
         {#each ['front', 'back'] as const as side}
           {@const ref = card[side]}
@@ -88,17 +90,17 @@
             <div class="row">
               <h3 class="grow">{side === 'front' ? 'Front' : 'Back'}</h3>
               {#if ref}
-                <button class="icon-btn" onclick={() => (editing = side)} aria-label="Adjust the crop" title="Adjust"><Crop size={18} /></button>
+                <button class="icon-btn" onclick={() => (editing = side)} aria-label="Change the crop area" title="Adjust"><Crop size={18} /></button>
                 <button class="icon-btn" onclick={() => set(side, null)} aria-label="Remove" title="Remove"><X size={18} /></button>
               {/if}
             </div>
             <div class="slot" style:aspect-ratio={aspect}>
               {#if scanning === side}
-                <div class="center muted"><LoaderCircle class="spin" /> Scanning…</div>
+                <div class="center muted"><LoaderCircle class="spin" /> Scan in progress</div>
               {:else if ref}
                 <ItemThumb item={{ id: `${id}-${side}`, kind: 'page', ref }} max={300} />
               {:else}
-                <div class="center muted small">Not set yet</div>
+                <div class="center muted small">No image</div>
               {/if}
             </div>
             <div class="row wrap">

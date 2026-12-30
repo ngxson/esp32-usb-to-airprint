@@ -15,7 +15,7 @@ extern "C" {
 #define AIRPRINT_PDL "application/octet-stream,image/urf,image/pwg-raster"
 
 #define AIRPRINT_MAX_SUPPLIES 4
-#define AIRPRINT_MAX_PRINTERS 2     // IPP resources /ipp/print, /ipp/print2
+#define AIRPRINT_MAX_PRINTERS 3     // IPP resources /ipp/print, /ipp/print2, /ipp/print3
 
 typedef struct airprint_http airprint_http_t;   // one HTTP request/response
 struct printer_driver;                          // printer_driver.h
@@ -43,7 +43,7 @@ typedef struct {
     const char *make_model;     // "Canon MG2500 series"
     const char *uuid;           // "8d2f0c1e-...." (without urn:uuid:)
     const char *device_id;      // IEEE 1284 ID advertised to clients
-    const char *resource;       // IPP path: NULL = "/ipp/print" (printer 0), "/ipp/print2" (printer 1)
+    const char *resource;       // IPP path: NULL = "/ipp/print" (printer 0), "/ipp/print2", "/ipp/print3"
     // server settings: only printer 0's (the config given to airprint_start) count
     int port;                   // 631
     int web_port;               // the same server on a second port for browsers (80), 0 = none

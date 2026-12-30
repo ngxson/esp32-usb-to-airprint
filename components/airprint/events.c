@@ -26,7 +26,7 @@
 #endif
 
 #define MAX_SOURCES 4
-#define SNAPSHOT_SIZE 8192      // two printers + the scanner
+#define SNAPSHOT_SIZE 12288     // three printers + the scanner
 #define TICK_MS 1000
 #define WAKE_MS 250             // how often a poke is noticed
 #define KEEPALIVE_S 15

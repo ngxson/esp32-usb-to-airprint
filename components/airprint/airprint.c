@@ -1,6 +1,6 @@
 // AirPrint / IPP Everywhere server. One thread per HTTP connection; up to
 // AIRPRINT_MAX_PRINTERS printers (one IPP resource each: /ipp/print,
-// /ipp/print2), one job at a time per printer, streamed straight from the
+// /ipp/print2, ...), one job at a time per printer, streamed straight from the
 // socket to the printer (raster line -> driver -> printer), so documents of
 // any size fit in a few tens of KB.
 #ifndef _GNU_SOURCE
@@ -101,7 +101,8 @@ static prn_t s_prn[AIRPRINT_MAX_PRINTERS];
 static const char *prn_resource(const prn_t *p)
 {
     const char *r = p->cfg->resource;
-    return r ? r : p->index ? "/ipp/print2" : "/ipp/print";
+    static const char *const def[AIRPRINT_MAX_PRINTERS] = {"/ipp/print", "/ipp/print2", "/ipp/print3"};
+    return r ? r : def[p->index];
 }
 static int s_nprn_;          // printers published: s_prn[0 .. s_nprn - 1] are initialized
 #define s_nprn __atomic_load_n(&s_nprn_, __ATOMIC_ACQUIRE)

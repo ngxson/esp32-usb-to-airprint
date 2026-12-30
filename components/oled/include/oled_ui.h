@@ -28,7 +28,7 @@ extern "C" {
 // how long a finished job or scan stays on the screen
 #define OLED_RESULT_S 60
 // printers listed on the idle screen
-#define OLED_MAX_PRINTERS 2
+#define OLED_MAX_PRINTERS 3
 
 typedef struct {
     char name[32];              // model, without " series"

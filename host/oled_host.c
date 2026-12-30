@@ -137,6 +137,21 @@ static void render(const char *dir)
     s.printers[1].status.reasons[s.printers[1].status.nreasons++] = "media-empty-error";
     sc[n++] = (scenario_t){"two-printers-no-paper", s};
 
+    // three printers behind a hub: one line each
+    s = base();
+    s.nprinters = 3;
+    strcpy(s.printers[0].name, "HP Deskjet 2540");
+    s.printers[0].supported = true;
+    s.printers[0].status.connected = true;
+    strcpy(s.printers[1].name, "Brother HL-2140");
+    s.printers[1].supported = true;
+    s.printers[1].status.connected = true;
+    s.printers[1].status.reasons[s.printers[1].status.nreasons++] = "media-empty-error";
+    strcpy(s.printers[2].name, "Rongta RP425");
+    s.printers[2].supported = true;
+    s.printers[2].status.connected = true;
+    sc[n++] = (scenario_t){"three-printers", s};
+
     s = base();
     s.nprinters = 2;
     strcpy(s.printers[0].name, "Brother HL-2140");

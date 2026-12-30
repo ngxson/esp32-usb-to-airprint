@@ -1,6 +1,6 @@
 // USB host driver for up to USB_PRINTER_SLOTS printer-class devices
 // (interface class 7) on the ESP32-S3 OTG port (several through a hub), plus
-// the scanner function of a Canon device. Each printer has a slot (0, 1):
+// the scanner function of a Canon device. Each printer has a slot (0, 1, 2):
 // a device takes the first free slot and keeps it until it is unplugged.
 #pragma once
 
@@ -12,7 +12,7 @@
 #include "freertos/FreeRTOS.h"
 
 #define CANON_VID 0x04a9
-#define USB_PRINTER_SLOTS 2
+#define USB_PRINTER_SLOTS 3
 
 typedef struct {
     uint16_t vid, pid;
@@ -46,6 +46,9 @@ bool usb_printer_get_status(int slot, usb_printer_status_t *out);
 bool usb_printer_job_active(int slot);  // a job (AirPrint or test page) holds the printer
 
 // --- job I/O, one job at a time per slot, from a single task ----------------
+// ESP_ERR_NOT_FINISHED: the printer is there but no USB host channel is free
+// for it now (behind a hub, while another printer's job or a scan runs): try
+// again later. Other errors: not connected, not supported, in use.
 esp_err_t usb_printer_job_begin(int slot);
 // Buffered write; blocks while the printer is busy (it NAKs until it has room).
 // Fails if the device disappears or the job is cancelled.
@@ -81,6 +84,7 @@ esp_err_t usb_printer_port_status(int slot, uint8_t *status);
 bool usb_scanner_present(void);
 int usb_scanner_slot(void);             // its slot, -1 without a scanner
 bool usb_scanner_active(void);
+// ESP_ERR_NOT_FINISHED as usb_printer_job_begin
 esp_err_t usb_scanner_begin(void);
 // Synchronous bulk transfers: bytes transferred (0 = zero-length packet),
 // USB_SCAN_TIMEOUT or USB_SCAN_ERROR. A read returns one USB transfer of up

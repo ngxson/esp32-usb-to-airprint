@@ -8,6 +8,14 @@
 // A print job runs in its own task and talks to its printer through
 // usb_printer_write()/flush()/wait_response(). A scan uses a Canon device's
 // vendor interface through usb_scanner_*(); it holds that device like a job.
+//
+// Host channels: the ESP32-S3 has 8, one per open pipe: every attached
+// device's EP0, every endpoint of a claimed interface, and 2 for a hub. A
+// printer plugged in directly keeps its interfaces claimed (as it always
+// did). Behind a hub ("lazy" slots) an interface is only claimed for the
+// time of a job or a scan, so three idle printers hold 2 + 3 channels and a
+// job 2 more (a Canon scan 3). A job that finds no channel left is told to
+// try again (ESP_ERR_NOT_FINISHED): with three printers, one prints at a time.
 #include "usb_printer.h"
 
 #include <stdatomic.h>
@@ -35,6 +43,8 @@ static const char *TAG = "usb_printer";
 #define OUT_STALL_LIMIT_MS 120000   // a printer taking no data this long, without reporting
                                     // paper out or an error, ends the job
 #define CTRL_TIMEOUT_MS 5000    // behind a hub a busy printer can be slow on EP0
+#define IDLE_STATUS_MS 3000     // behind a hub: how long a Canon stays claimed after it is
+                                // plugged in, to read its status once
 
 #define SCAN_OUT_SIZE 4224      // largest scanner command: gamma table, 16 + 2056 bytes
 #define SCAN_IN_SIZE USB_SCAN_MAX_READ
@@ -68,7 +78,12 @@ typedef struct {
     volatile bool connected;
     usb_device_handle_t dev;
     uint8_t intf, alt, ep_out, ep_in;
-    bool claimed;
+    volatile bool claimed;              // the printer interface (its endpoints hold host channels)
+    bool lazy;                          // behind a hub: claimed for a job or a scan only
+    bool toggle_dirty;                  // released since the device was configured: its data
+                                        // toggles are not where a new pipe starts (DATA0)
+    TickType_t hold_until;              // lazy: an idle claim is kept until then (status read)
+    SemaphoreHandle_t claim_mutex;      // claiming for a job against the idle release
     usb_printer_info_t info;
 
     // transfers
@@ -90,7 +105,9 @@ typedef struct {
     // scanner interface
     uint8_t scan_intf, scan_ep_out, scan_ep_in;
     uint16_t scan_mps;                  // bulk IN max packet size: reads are multiples of it
+    bool scan_avail;                    // the device has a usable scanner interface
     bool scan_claimed;
+    bool scan_toggle_dirty;
     volatile bool scan_active;
     bool scan_stuck;                    // a transfer never came back: no more scanning
     usb_transfer_t *scan_out, *scan_in;
@@ -144,7 +161,10 @@ static void out_cb(usb_transfer_t *xfer)
 
 static void in_submit(printer_t *p)
 {
-    if (p->gone || !p->ep_in || !p->in || !p->back_channel || p->in_inflight || p->in_stopped)
+    if (p->gone || !p->ep_in || !p->in || !p->back_channel || p->in_inflight || p->in_stopped || !p->claimed)
+        return;
+    // behind a hub the interface is given back once idle: no new read then
+    if (p->lazy && !p->job_active && (int32_t)(xTaskGetTickCount() - p->hold_until) >= 0)
         return;
     p->in->num_bytes = IN_XFER_SIZE;
     p->in_inflight = true;
@@ -357,6 +377,7 @@ static void release_device(printer_t *p)
     if (p->scan_claimed)
         usb_host_interface_release(s_host.client, p->dev, p->scan_intf);
     p->scan_claimed = false;
+    p->scan_avail = false;
     p->scan_ep_in = p->scan_ep_out = 0;
     for (int i = 0; i < OUT_XFER_COUNT; i++) {
         if (p->out[i])
@@ -519,6 +540,12 @@ static bool open_device(printer_t *p, uint8_t addr)
         return false;
     }
     info.bidirectional = p->ep_in != 0;
+    // behind a hub the host channels are shared with the hub and the other
+    // printers: interfaces are claimed for a job only
+    p->lazy = di.parent.dev_hdl != NULL;
+    p->hold_until = xTaskGetTickCount();
+    p->claimed = p->scan_claimed = p->scan_avail = false;
+    p->toggle_dirty = p->scan_toggle_dirty = false;
     log_interfaces(cfg);
     ESP_LOGI(TAG, "printer interface %d alt %d, bulk OUT 0x%02x, bulk IN 0x%02x", p->intf, p->alt, p->ep_out,
              p->ep_in);
@@ -563,8 +590,15 @@ static bool open_device(printer_t *p, uint8_t addr)
         p->back_channel = info.vid == CANON_VID && p->ep_in;
         if (err == ESP_OK && p->back_channel)
             err = usb_host_transfer_alloc(IN_XFER_SIZE, 0, &p->in);
-        if (err == ESP_OK)
+        if (err == ESP_OK && !p->lazy) {
             err = usb_host_interface_claim(s_host.client, p->dev, p->intf, p->alt);
+            p->claimed = err == ESP_OK;
+        } else if (err == ESP_OK && p->back_channel) {
+            // behind a hub: claimed now only to read the printer's status once
+            // (ink levels), given back a moment later; no channel free: no status
+            p->claimed = usb_host_interface_claim(s_host.client, p->dev, p->intf, p->alt) == ESP_OK;
+            p->hold_until = xTaskGetTickCount() + pdMS_TO_TICKS(IDLE_STATUS_MS);
+        }
         if (err != ESP_OK) {
             // out of memory or of host channels: shown, not printed to
             ESP_LOGE(TAG, "[%d] cannot take the printer: %s", p->slot, esp_err_to_name(err));
@@ -583,15 +617,17 @@ static bool open_device(printer_t *p, uint8_t addr)
     }
 
     if (info.supported) {
-        p->claimed = true;
         p->scan_stuck = false;
         p->out_failed = USB_TRANSFER_STATUS_COMPLETED;
+        if (p->lazy)
+            ESP_LOGI(TAG, "[%d] behind a hub: its interfaces are claimed for a job only", p->slot);
         // only Canon's vendor interface speaks the pixma protocol: claiming another
         // maker's (HP's ff/cc/00 scan interface) would cost USB host channels (8 in all)
         if (info.vid == CANON_VID && find_scanner_interface(p, cfg)) {
-            err = usb_host_interface_claim(s_host.client, p->dev, p->scan_intf, 0);
-            p->scan_claimed = err == ESP_OK;
-            if (p->scan_claimed)
+            err = p->lazy ? ESP_OK : usb_host_interface_claim(s_host.client, p->dev, p->scan_intf, 0);
+            p->scan_claimed = !p->lazy && err == ESP_OK;
+            p->scan_avail = err == ESP_OK;
+            if (p->scan_avail)
                 ESP_LOGI(TAG, "scanner interface %d, bulk OUT 0x%02x, bulk IN 0x%02x (max packet %d)", p->scan_intf,
                          p->scan_ep_out, p->scan_ep_in, p->scan_mps);
             else
@@ -676,6 +712,68 @@ static bool recover_out(printer_t *p)
     return true;
 }
 
+// A pipe allocated by a claim starts at DATA0, the device's endpoint is
+// wherever the pipe before left it: CLEAR_FEATURE(ENDPOINT_HALT) puts the
+// device's toggle back to DATA0 whether or not the endpoint was halted (USB
+// 2.0, 9.4.5). Without it the device drops the first packet as a repeat.
+// SET_INTERFACE does the same for a device that refuses the first.
+static void reset_toggles(printer_t *p, uint8_t intf, uint8_t alt, uint8_t ep_a, uint8_t ep_b)
+{
+    uint8_t req = USB_BM_REQUEST_TYPE_DIR_OUT | USB_BM_REQUEST_TYPE_TYPE_STANDARD | USB_BM_REQUEST_TYPE_RECIP_ENDPOINT;
+    bool ok = true;
+    if (ep_a)
+        ok = ctrl_request(p, req, USB_B_REQUEST_CLEAR_FEATURE, 0 /* ENDPOINT_HALT */, ep_a, 0, NULL, NULL) == ESP_OK;
+    if (ok && ep_b)
+        ok = ctrl_request(p, req, USB_B_REQUEST_CLEAR_FEATURE, 0, ep_b, 0, NULL, NULL) == ESP_OK;
+    if (ok)
+        return;
+    req = USB_BM_REQUEST_TYPE_DIR_OUT | USB_BM_REQUEST_TYPE_TYPE_STANDARD | USB_BM_REQUEST_TYPE_RECIP_INTERFACE;
+    if (ctrl_request(p, req, USB_B_REQUEST_SET_INTERFACE, alt, intf, 0, NULL, NULL) != ESP_OK)
+        ESP_LOGW(TAG, "[%d] could not reset the data toggles of interface %d: the start of the job may be lost",
+                 p->slot, intf);
+}
+
+// The printer interface for a job (a slot behind a hub gave it back when it
+// went idle). ESP_ERR_NOT_FINISHED: no host channel free now (another
+// printer's job holds them).
+static esp_err_t claim_printer(printer_t *p)
+{
+    if (p->claimed)
+        return ESP_OK;
+    esp_err_t err = usb_host_interface_claim(s_host.client, p->dev, p->intf, p->alt);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "[%d] cannot claim the printer interface now: %s", p->slot, esp_err_to_name(err));
+        return ESP_ERR_NOT_FINISHED;
+    }
+    p->claimed = true;
+    if (p->toggle_dirty)
+        reset_toggles(p, p->intf, p->alt, p->ep_out, p->back_channel ? p->ep_in : 0);
+    p->toggle_dirty = false;
+    return ESP_OK;
+}
+
+// Behind a hub an idle printer gives its interface back (client task). A
+// transfer still in flight is stopped first; the release comes a poll later.
+static void idle_release(printer_t *p)
+{
+    if (xSemaphoreTake(p->claim_mutex, 0) != pdTRUE)
+        return;     // a job is taking the printer
+    if (!p->job_active) {
+        if (atomic_load(&p->out_inflight) > 0) {
+            abort_endpoint(p, p->ep_out);
+        } else if (p->in_inflight) {
+            abort_endpoint(p, p->ep_in);
+        } else if (usb_host_interface_release(s_host.client, p->dev, p->intf) == ESP_OK) {
+            p->claimed = false;
+            p->toggle_dirty = true;
+            p->out_failed = USB_TRANSFER_STATUS_COMPLETED;      // the halted pipe is gone with the claim
+            p->msg_len = 0;         // half a reply read before the release
+            ESP_LOGD(TAG, "[%d] idle: printer interface released", p->slot);
+        }
+    }
+    xSemaphoreGive(p->claim_mutex);
+}
+
 static void client_event_cb(const usb_host_client_event_msg_t *msg, void *arg)
 {
     if (msg->event == USB_HOST_CLIENT_EVENT_NEW_DEV) {
@@ -704,6 +802,9 @@ static void slot_poll(printer_t *p)
     if (p->connected && !p->gone && !p->in_inflight && !p->scan_active &&
         xTaskGetTickCount() - p->in_last >= pdMS_TO_TICKS(p->job_active ? IN_POLL_JOB_MS : IN_POLL_IDLE_MS))
         in_submit(p);
+    if (p->lazy && p->claimed && p->connected && !p->gone && !p->job_active &&
+        (int32_t)(xTaskGetTickCount() - p->hold_until) >= 0)
+        idle_release(p);
     if (p->gone && !p->teardown) {
         ESP_LOGW(TAG, "[%d] printer disconnected", p->slot);
         p->teardown = true;
@@ -771,11 +872,12 @@ esp_err_t usb_printer_start(usb_printer_conn_cb_t cb, usb_printer_accept_cb_t ac
         p->slot = i;
         p->lock = xSemaphoreCreateMutex();
         p->ctrl_mutex = xSemaphoreCreateMutex();
+        p->claim_mutex = xSemaphoreCreateMutex();
         p->ctrl_sem = xSemaphoreCreateBinary();
         p->out_free = xQueueCreate(OUT_XFER_COUNT, sizeof(usb_transfer_t *));
         p->scan_out_sem = xSemaphoreCreateBinary();
         p->scan_in_sem = xSemaphoreCreateBinary();
-        if (!p->lock || !p->ctrl_mutex || !p->ctrl_sem || !p->out_free || !p->scan_out_sem || !p->scan_in_sem)
+        if (!p->lock || !p->ctrl_mutex || !p->claim_mutex || !p->ctrl_sem || !p->out_free || !p->scan_out_sem || !p->scan_in_sem)
             return ESP_ERR_NO_MEM;
     }
 
@@ -845,8 +947,18 @@ esp_err_t usb_printer_job_begin(int slot)
     printer_t *p = slot_of(slot);
     if (!usb_printer_connected(slot) || !p->supported)
         return ESP_ERR_INVALID_STATE;
-    if (!claim_device(p))
+    // the device and its interface, against the idle release (client task)
+    xSemaphoreTake(p->claim_mutex, portMAX_DELAY);
+    if (!claim_device(p)) {
+        xSemaphoreGive(p->claim_mutex);
         return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreGive(p->claim_mutex);
+    esp_err_t err = claim_printer(p);
+    if (err != ESP_OK) {
+        p->job_active = false;
+        return err;
+    }
     if (p->out_failed != USB_TRANSFER_STATUS_COMPLETED && !recover_out(p)) {
         p->job_active = false;  // the previous job's error left the pipe halted, still not cleared
         return ESP_ERR_INVALID_STATE;
@@ -1111,13 +1223,27 @@ static printer_t *scanner_slot(void)
 {
     for (int i = 0; i < USB_PRINTER_SLOTS; i++) {
         printer_t *p = &s_slot[i];
-        if (usb_printer_connected(i) && p->scan_claimed && !p->scan_stuck)
+        if (usb_printer_connected(i) && p->scan_avail && !p->scan_stuck)
             return p;
     }
     return NULL;
 }
 
 static printer_t *s_scan;       // the slot scanning, set by usb_scanner_begin
+
+// Behind a hub the scanner interface goes back after a scan (its transfers
+// are synchronous: none is in flight, unless one got stuck).
+static void release_scanner(printer_t *p)
+{
+    if (!p->lazy || !p->scan_claimed || p->scan_stuck || p->gone)
+        return;
+    if (usb_host_interface_release(s_host.client, p->dev, p->scan_intf) == ESP_OK) {
+        p->scan_claimed = false;
+        p->scan_toggle_dirty = true;
+    } else {
+        ESP_LOGW(TAG, "[%d] scanner interface not released", p->slot);
+    }
+}
 
 bool usb_scanner_present(void)
 {
@@ -1143,13 +1269,38 @@ esp_err_t usb_scanner_begin(void)
     printer_t *p = scanner_slot();
     if (!p)
         return ESP_ERR_NOT_FOUND;
-    if (!claim_device(p))
+    // behind a hub: the printer interface goes back first (its channels may
+    // be the ones the scanner needs); the client task releases it
+    if (p->lazy && p->claimed && !p->job_active) {
+        p->hold_until = xTaskGetTickCount();
+        for (int i = 0; i < 50 && p->claimed; i++)
+            vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    xSemaphoreTake(p->claim_mutex, portMAX_DELAY);
+    bool mine = claim_device(p);
+    xSemaphoreGive(p->claim_mutex);
+    if (!mine)
         return ESP_ERR_INVALID_STATE;
-    esp_err_t err = usb_host_transfer_alloc(SCAN_OUT_SIZE, 0, &p->scan_out);
+    esp_err_t err = ESP_OK;
+    if (!p->scan_claimed) {
+        // behind a hub: the scanner interface for this scan only
+        err = usb_host_interface_claim(s_host.client, p->dev, p->scan_intf, 0);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "[%d] cannot claim the scanner interface now: %s", p->slot, esp_err_to_name(err));
+            p->job_active = false;
+            return ESP_ERR_NOT_FINISHED;
+        }
+        p->scan_claimed = true;
+        if (p->scan_toggle_dirty)
+            reset_toggles(p, p->scan_intf, 0, p->scan_ep_out, p->scan_ep_in);
+        p->scan_toggle_dirty = false;
+    }
+    err = usb_host_transfer_alloc(SCAN_OUT_SIZE, 0, &p->scan_out);
     if (err == ESP_OK)
         err = usb_host_transfer_alloc(SCAN_IN_SIZE, 0, &p->scan_in);
     if (err != ESP_OK) {
         free_scan_transfers(p);
+        release_scanner(p);
         p->job_active = false;
         return err;
     }
@@ -1237,6 +1388,7 @@ void usb_scanner_end(void)
     p->scan_active = false;
     if (!p->scan_stuck)
         free_scan_transfers(p);
+    release_scanner(p);
     p->in_last = xTaskGetTickCount();     // resume the printer's status polling later
     p->job_active = false;
 }

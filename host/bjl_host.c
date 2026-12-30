@@ -1186,54 +1186,11 @@ static void pcl3gui_selftest(void)
     }
 }
 
-// --- TSPL labels (tspl_label.c) ----------------------------------------------
+// --- ZPL labels (zpl_label.c) ------------------------------------------------
 
-// One label of a TSPL stream, read as the printer does: the header checked
-// byte for byte, the bitmaps drawn into img (w x h bytes, 1 = black). Returns
-// the bitmap count, or < 0; *printed says whether PRINT (true) or CLS ended it.
-static int tspl_parse_label(const uint8_t *p, size_t len, size_t *pos, const char *size, int w, int h, uint8_t *img,
-                            bool *printed)
-{
-    char head[160];
-    int n = snprintf(head, sizeof(head), "SIZE %s\r\nGAP 3 mm,0 mm\r\nDIRECTION 0,0\r\nREFERENCE 0,0\r\nCLS\r\n", size);
-    if (*pos + n > len || memcmp(p + *pos, head, n))
-        return -1;
-    *pos += n;
-    memset(img, 0, (size_t)w * h);
-    int bitmaps = 0, next_y = 0;
-    for (;;) {
-        int x, y, wb, rows, mode, used = 0;
-        char cmd[48] = "";
-        snprintf(cmd, sizeof(cmd), "%.*s", (int)(len - *pos < 47 ? len - *pos : 47), (const char *)p + *pos);
-        if (!strncmp(cmd, "PRINT 1,1\r\n", 11) || !strncmp(cmd, "CLS\r\n", 5)) {
-            *printed = cmd[0] == 'P';
-            *pos += *printed ? 11 : 5;
-            return bitmaps;
-        }
-        if (sscanf(cmd, "BITMAP %d,%d,%d,%d,%d,%n", &x, &y, &wb, &rows, &mode, &used) != 5 || !used)
-            return -2;
-        *pos += used;
-        if (x != 0 || mode != 0 || wb != (w + 7) / 8 || rows < 1 || y < next_y || y + rows > h ||
-            *pos + (size_t)wb * rows + 2 > len)
-            return -3;
-        for (int r = 0; r < rows; r++)
-            for (int c = 0; c < wb * 8; c++) {
-                bool black = !(p[*pos + (size_t)r * wb + c / 8] & (0x80 >> (c & 7)));
-                if (c < w)
-                    img[(size_t)(y + r) * w + c] = black;
-                else if (black)
-                    return -4;      // ink in the padding bits
-            }
-        *pos += (size_t)wb * rows;
-        if (memcmp(p + *pos, "\r\n", 2))
-            return -5;
-        *pos += 2;
-        next_y = y + rows;
-        bitmaps++;
-    }
-}
-
-// The same for a ZPL format (^XA .. ^XZ): the bitmap count, or < 0.
+// One label of a ZPL stream (^XA .. ^XZ), read as the printer does: the header
+// checked byte for byte, the graphic fields drawn into img (w x h bytes, 1 =
+// black). Returns the field count, or < 0.
 static int zpl_parse_label(const uint8_t *p, size_t len, size_t *pos, int w, int h, uint8_t *img)
 {
     char head[64];
@@ -1280,22 +1237,9 @@ static int zpl_parse_label(const uint8_t *p, size_t len, size_t *pos, int w, int
     }
 }
 
-static bool s_zpl;      // the language the label tests read
-
-static int label_parse(const uint8_t *p, size_t len, size_t *pos, const char *size, int w, int h, uint8_t *img,
-                       bool *printed)
+static void zpl_selftest(void)
 {
-    if (!s_zpl)
-        return tspl_parse_label(p, len, pos, size, w, h, img, printed);
-    *printed = true;
-    return zpl_parse_label(p, len, pos, w, h, img);
-}
-#define tspl_parse_label label_parse
-
-static void label_selftest(const char *id, bool zpl)
-{
-    s_zpl = zpl;
-    const printer_driver_t *d = printer_driver_find(id);
+    const printer_driver_t *d = printer_driver_find("rongta-rp425");
     CHECK(d && d->test_page && d->nresolutions == 1 && d->resolutions[0] == 203, "rongta-rp425 driver");
     if (!d)
         return;
@@ -1348,21 +1292,22 @@ static void label_selftest(const char *id, bool zpl)
     CHECK(d->job_end(job) == 0, "rp425 job end mid-label");
 
     size_t pos = 0;
-    bool printed = false;
-    int n = tspl_parse_label(m.buf, m.len, &pos, "101.6 mm,37.5 mm", W1, H1, got, &printed);
+    int n = zpl_parse_label(m.buf, m.len, &pos, W1, H1, got);
     // rows 40..63 (the rest of band 1, row 60 white inside it), 64..95, 96..99, 200..223, 224..230
-    CHECK(n == 5 && printed, "rp425 label 1: %d bitmaps, printed %d", n, printed);
+    CHECK(n == 5, "rp425 label 1: %d fields", n);
     CHECK(!memcmp(got, want1, sizeof(want1)), "rp425 label 1: pixels");
-    n = tspl_parse_label(m.buf, m.len, &pos, "104.1 mm,8.8 mm", 832, H2, got, &printed);
-    CHECK(n == 2 && printed, "rp425 label 2 (cropped to the head): %d bitmaps, printed %d", n, printed);
+    n = zpl_parse_label(m.buf, m.len, &pos, 832, H2, got);
+    CHECK(n == 2, "rp425 label 2 (cropped to the head): %d fields", n);
     CHECK(!memcmp(got, want2, sizeof(want2)), "rp425 label 2: pixels");
-    if (zpl) {
-        CHECK(pos == m.len, "rp425 zpl label 3: %zu bytes sent for a label cut short", m.len - pos);
-    } else {
-        n = tspl_parse_label(m.buf, m.len, &pos, "101.6 mm,37.5 mm", W1, H1, got, &printed);
-        CHECK(n == 1 && !printed && pos == m.len, "rp425 label 3: %d bitmaps, printed %d, %zu bytes left", n, printed,
-              m.len - pos);
-    }
+    CHECK(pos == m.len, "rp425 label 3: %zu bytes sent for a label cut short", m.len - pos);
+    free(m.buf);
+
+    // a page longer than the driver buffers is refused, not cut short
+    m = (mem_t){0};
+    job = d->job_begin(d, &io, 203, 0, PRINTER_SIDES_ONE);
+    CHECK(d->page_begin(job, 812, 3248, 1) == 0, "rp425 longest label");
+    CHECK(d->page_begin(job, 812, 3249, 1) != 0, "rp425 label too long: refused");
+    CHECK(d->job_end(job) == 0 && m.len == 0, "rp425 label too long: %zu bytes sent", m.len);
     free(m.buf);
 
     // gray: 20 % and lighter stays white, 80 % and darker is solid, 50 % is half the dots
@@ -1377,13 +1322,13 @@ static void label_selftest(const char *id, bool zpl)
     d->page_end(job);
     d->job_end(job);
     pos = 0;
-    n = tspl_parse_label(m.buf, m.len, &pos, "100.1 mm,8.0 mm", 800, 64, got, &printed);
+    n = zpl_parse_label(m.buf, m.len, &pos, 800, 64, got);
     int cnt[4] = {0};
     for (int i = 0; n > 0 && i < 800 * 64; i++)
         cnt[i % 800 / 200] += got[i];
     CHECK(n == 2 && cnt[0] == 0 && cnt[1] == 200 * 64 && cnt[2] > 200 * 64 * 45 / 100 && cnt[2] < 200 * 64 * 55 / 100 &&
               cnt[3] == 0,
-          "rp425 gray: %d bitmaps, dots %d %d %d %d", n, cnt[0], cnt[1], cnt[2], cnt[3]);
+          "rp425 gray: %d fields, dots %d %d %d %d", n, cnt[0], cnt[1], cnt[2], cnt[3]);
     free(m.buf);
 
     // the test label: a 4 x 6 in label, printed, its frame 1 mm inside the edges
@@ -1391,8 +1336,8 @@ static void label_selftest(const char *id, bool zpl)
     CHECK(d->test_page(d, &io, 203, TESTPAGE_DRYRUN_INFO) == 0, "rp425 test label");
     uint8_t *img = malloc(812 * 1218);
     pos = 0;
-    n = tspl_parse_label(m.buf, m.len, &pos, "101.6 mm,152.4 mm", 812, 1218, img, &printed);
-    CHECK(n > 0 && printed && pos == m.len, "rp425 test label: %d bitmaps, printed %d", n, printed);
+    n = zpl_parse_label(m.buf, m.len, &pos, 812, 1218, img);
+    CHECK(n > 0 && pos == m.len, "rp425 test label: %d fields", n);
     // 1 mm is 7 dots here: rows and columns 7 .. size - 8
     CHECK(n > 0 && !img[6 * 812 + 100] && img[7 * 812 + 100] && !img[100 * 812 + 6] && img[100 * 812 + 7] &&
               img[100 * 812 + 804] && !img[100 * 812 + 805] && img[1210 * 812 + 100] && !img[1211 * 812 + 100],
@@ -1400,25 +1345,16 @@ static void label_selftest(const char *id, bool zpl)
     free(img);
     free(m.buf);
 
-    // a failing printer link stops the job
+    // a failing printer link fails the label (it is sent at its end) and the job
     int budget = 600;
     io = (printer_io_t){.write = fail_sink, .ctx = &budget};
     job = d->job_begin(d, &io, 203, 0, PRINTER_SIDES_ONE);
     d->page_begin(job, 812, 100, 1);
     memset(line, 0, 812);
-    int e = 0;
     for (int y = 0; y < 100; y++)
-        e |= d->page_line(job, y, line);
-    // (a ZPL label is only sent at its end: the link fails there)
-    int pe = d->page_end(job);
-    CHECK((zpl || e != 0) && pe != 0 && d->job_end(job) != 0, "rp425 sink error");
-}
-#undef tspl_parse_label
-
-static void tspl_selftest(void)
-{
-    label_selftest("rongta-rp425", false);
-    label_selftest("rongta-rp425-zpl", true);
+        d->page_line(job, y, line);
+    int pe = d->page_end(job), je = d->job_end(job);
+    CHECK(pe != 0 && je != 0, "rp425 sink error");
 }
 
 static int cmd_selftest(void)
@@ -1586,15 +1522,12 @@ static int cmd_selftest(void)
             {0x03f0, 0x1234, "MFG:HP;MDL:DeskJet 2540;", "hp-deskjet2540"},
             {0x03f0, 0x1234, "MFG:HP;MDL:Deskjet 2600 series;", NULL},
             {0x03f0, 0x1234, "MFG:Canon;MDL:Deskjet 2540 series;", NULL},
-            // the RP425 has the same USB ids in its TSPL and ZPL modes: by its model name
+            // the RP425 has the same USB ids in its ZPL and TSPL modes: by its model name, ZPL only
             {0x0fe6, 0x8800, "MFG:;CMD:ZPL;MODEL:RP425(ZPL 203DPI);COMMENT:4Inch;CLS:PRINTER;ACTIVE COMMAND:ZPL;",
-             "rongta-rp425-zpl"},     // as the printer reports itself in ZPL mode
-            {0x0fe6, 0x8800, "MFG:;CMD:TSPL;MODEL:RP425(TSPL 203DPI);COMMENT:4Inch;CLS:PRINTER;", "rongta-rp425"},
-            {0x0fe6, 0x1234, "MFG:Rongta;CMD:TSPL;MDL:RP425;CLS:PRINTER;", "rongta-rp425"},
-            {0x0fe6, 0x1234, "MDL:rp425-USB;", "rongta-rp425"},
-            {0x0fe6, 0x1234, "MFG:Rongta;MDL:RP425B;", NULL},                 // another model
-            {0x0fe6, 0x1234, "MFG:Rongta;MDL:RP4250;", NULL},
-            {0x0fe6, 0x1234, "MFG:Rongta;MDL:RP421;", NULL},
+             "rongta-rp425"},         // as the printer reports itself in ZPL mode
+            {0x0fe6, 0x8800, "MFG:;CMD:TSPL;MODEL:RP425(TSPL 203DPI);COMMENT:4Inch;CLS:PRINTER;", NULL},
+            {0x0fe6, 0x8800, "MFG:Rongta;MDL:RP425;", NULL},
+            {0x0fe6, 0x8800, "", NULL},                                         // no Device ID: the mode is unknown
         };
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
             const printer_driver_t *d = printer_driver_match(cases[i].vid, cases[i].pid, cases[i].device_id);
@@ -1616,7 +1549,7 @@ static int cmd_selftest(void)
 
     hbp_selftest();
     pcl3gui_selftest();
-    tspl_selftest();
+    zpl_selftest();
 
     printf("selftest: %s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures != 0;

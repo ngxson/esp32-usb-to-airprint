@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes a URF document of labels as an AirPrint client would send them to a
-203 dpi label printer, and the 1-bit pictures a TSPL driver should make of
+203 dpi label printer, and the 1-bit pictures the label driver should make of
 them (for tools/run_tests.sh).
 
     python3 tools/gen_label_urf.py out.urf out-ref.npy [--dpi 300]

@@ -120,10 +120,7 @@ if [ -n "${HPLIP:-}" ]; then
 fi
 echo "== Rongta RP425 test label (decoded preview in $OUT/rp425.png)"
 host/bjl_host driver rongta-rp425 203 $OUT/rp425.prn
-python3 tools/tspl_decode.py $OUT/rp425.prn --png $OUT/rp425.png --scale 2 | grep page
-host/bjl_host driver rongta-rp425-zpl 203 $OUT/rp425-zpl.prn
-python3 tools/tspl_decode.py $OUT/rp425-zpl.prn --png $OUT/rp425-zpl.png --scale 2 | grep page
-cmp -s $OUT/rp425.png $OUT/rp425-zpl.png && echo "TSPL and ZPL test labels: the same picture" || echo "TSPL and ZPL test labels DIFFER"
+python3 tools/zpl_decode.py $OUT/rp425.prn --png $OUT/rp425.png --scale 2 | grep page
 
 if [ -n "${AIRPRINT:-}" ]; then
     echo "== AirPrint server (host build)"
@@ -134,7 +131,8 @@ if [ -n "${AIRPRINT:-}" ]; then
     DOCS=/usr/share/cups/ipptool
     (cd host && exec ./airprint_host $PORT > out/airprint.log 2>&1) &
     SERVER=$!
-    trap 'kill $SERVER 2>/dev/null' EXIT
+    LSERVER=
+    trap 'kill $SERVER $LSERVER 2>/dev/null' EXIT
     sleep 1
     for t in ipp-1.1.test ipp-2.0.test ipp-everywhere.test; do
         r=$(ipptool -I -t $URI $t 2>&1) || true    # exits 1 on any failed test
@@ -142,7 +140,7 @@ if [ -n "${AIRPRINT:-}" ]; then
         grep -A3 '\[FAIL\]' <<<"$r" | grep -E "FAIL|EXPECTED" || true
     done
     echo "(expected: ipp-everywhere fails only on image/jpeg, which AirPrint never uses)"
-    echo "== label printer (Rongta RP425, TSPL): a 203 dpi document, two label sizes"
+    echo "== label printer (Rongta RP425, ZPL): a 203 dpi document, two label sizes"
     LPORT=8634
     rm -f host/out/job-*.prn
     (cd host && PRINTER_DRIVER=rongta-rp425 exec ./airprint_host $LPORT > out/airprint-label.log 2>&1) &
@@ -154,18 +152,20 @@ if [ -n "${AIRPRINT:-}" ]; then
          "default media: $(grep -m1 'media-default' <<<"$r" | sed 's/.*= //')," \
          "URF: $(grep -m1 'urf-supported' <<<"$r" | sed 's/.*= //')"
     python3 tools/gen_label_urf.py $OUT/labels.urf $OUT/labels-ref.npy
-    echo "print labels.urf: $(ipptool -t -f $OUT/labels.urf -d filetype=image/urf $LURI print-job.test 2>&1 | grep -oE 'PASS|FAIL')"
-    python3 tools/tspl_decode.py host/out/job-1.prn --png $OUT/labels.png --ref $OUT/labels-ref.npy
-    python3 tools/gen_label_urf.py $OUT/labels300.urf $OUT/labels300-ref.npy --dpi 300
-    echo "a 300 dpi document (not a resolution of this printer): $(ipptool -t -f $OUT/labels300.urf -d filetype=image/urf $LURI print-job.test 2>&1 | grep -oE 'PASS|FAIL' | head -1) (FAIL: refused)"
-    kill $LSERVER; wait $LSERVER 2>/dev/null || true
+    r=$(ipptool -t -f $OUT/labels.urf -d filetype=image/urf $LURI print-job.test 2>&1) || true
+    grep -q PASS <<<"$r" || { echo "FAILED: labels.urf was not printed"; exit 1; }
+    python3 tools/zpl_decode.py host/out/job-1.prn --png $OUT/labels.png --ref $OUT/labels-ref.npy
+    # a resolution the printer does not have must be refused, and nothing sent
     rm -f host/out/job-*.prn
-    (cd host && PRINTER_DRIVER=rongta-rp425-zpl exec ./airprint_host $LPORT > out/airprint-label-zpl.log 2>&1) &
-    LSERVER=$!
-    sleep 1
-    echo "print labels.urf (ZPL mode): $(ipptool -t -f $OUT/labels.urf -d filetype=image/urf $LURI print-job.test 2>&1 | grep -oE 'PASS|FAIL')"
-    python3 tools/tspl_decode.py host/out/job-1.prn --ref $OUT/labels-ref.npy
+    python3 tools/gen_label_urf.py $OUT/labels300.urf $OUT/labels300-ref.npy --dpi 300
+    r=$(ipptool -tv -f $OUT/labels300.urf -d filetype=image/urf $LURI print-job.test 2>&1) || true
+    if grep -q '\[PASS\]' <<<"$r" || ! grep -q 'document-format-error' <<<"$r"; then
+        echo "FAILED: a 300 dpi document was not refused with document-format-error"; exit 1
+    fi
+    if [ -s host/out/job-1.prn ]; then echo "FAILED: the refused 300 dpi document sent data"; exit 1; fi
+    echo "a 300 dpi document (not a resolution of this printer): refused (document-format-error)"
     kill $LSERVER; wait $LSERVER 2>/dev/null || true
+    LSERVER=
 
     rm -f host/out/job-*.prn
     cupsfilter -p $PPD -m image/urf $DOCS/document-a4.pdf > $OUT/doc-a4.urf 2>/dev/null

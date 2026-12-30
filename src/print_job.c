@@ -103,22 +103,9 @@ const printer_driver_t *print_job_driver(int slot)
     return d ? d : slot == 0 ? configured_driver() : print_job_default_driver();
 }
 
-// The driver of a device: by its USB ids and IEEE 1284 ID; a device whose ID
-// names no model (or that has none) is tried by its USB strings instead.
-static const printer_driver_t *match(const usb_printer_info_t *info)
-{
-    const printer_driver_t *d = printer_driver_match(info->vid, info->pid, info->device_id);
-    if (!d && info->product[0] && !strstr(info->device_id, "MDL:") && !strstr(info->device_id, "MODEL:")) {
-        char id[sizeof(info->manufacturer) + sizeof(info->product) + 16];
-        snprintf(id, sizeof(id), "MFG:%s;MDL:%s;", info->manufacturer, info->product);
-        d = printer_driver_match(0, 0, id);
-    }
-    return d;
-}
-
 bool print_job_accept(const usb_printer_info_t *info)
 {
-    return match(info) != NULL;
+    return printer_driver_match(info->vid, info->pid, info->device_id) != NULL;
 }
 
 bool print_job_set_printer(int slot, const usb_printer_info_t *info)
@@ -126,7 +113,7 @@ bool print_job_set_printer(int slot, const usb_printer_info_t *info)
     if (!slot_ok(slot))
         return false;
     const printer_driver_t *before = print_job_driver(slot);
-    const printer_driver_t *d = match(info);
+    const printer_driver_t *d = printer_driver_match(info->vid, info->pid, info->device_id);
     // the status screen reads s_unknown while s_attached is NULL: fill it first
     if (d) {
         s_attached[slot] = d;

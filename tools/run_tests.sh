@@ -153,7 +153,8 @@ assert state()["device"]["name_max"] == 32
 c, js = post("  Büro \"1\" ".encode())
 assert c == 200 and js == {"ok": True, "name": 'Büro "1"', "host": "b-ro-1"}, (c, js)
 for name, host in [("ESPAirPrint", "espairprint"), ("My Printers", "my-printers"), ("Büro (2. OG)", "b-ro-2-og"),
-                   ("Canon MG2500 (ESP32)", "canon-mg2500-esp32"), ("-a--b-", "a-b"), ("€€€", "")]:
+                   ("Canon MG2500 (ESP32)", "canon-mg2500-esp32"), ("-a--b-", "a-b"),
+                   ("€€€", "a-b")]:        # no letter or digit: the host name in use stays
     c, js = post(name.encode())
     assert c == 200 and js["host"] == host and state()["device"]["host"] == host, (name, js)
 # the plain host name over NetBIOS (UDP 8637) and LLMNR (8638): names.c
@@ -199,13 +200,23 @@ assert st["device"]["name"] == 'Büro "1"' and st["printers"][0]["name"] == 'Bü
 ipp = subprocess.run(["ipptool", "-tv", "ipp://localhost:8631/ipp/print", "get-printer-attributes.test"],
                      capture_output=True, text=True).stdout
 assert 'printer-name (nameWithoutLanguage) = Büro \\"1\\"' in ipp, "IPP printer-name"
-bad = [b"", b"   ", b"x" * 33, b"a\tb", b"caf\xe9", b"\xe2\x82", "€".encode() * 11]
+bad = [b"", b"   ", b"x" * 33, b"a\tb", b"caf\xe9", b"\xe2\x82", "€".encode() * 11,
+       b"a\xc0\xafb", b"\xe0\x80\xaf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xf8\x88\x80\x80\x80",  # overlong, surrogate, > U+10FFFF
+       b"ok" + b" " * 200 + b"x", b"ok" + b" " * 126 + b"\x01"]     # a longer body is never cut down to a name
 for b in bad:
     c, js = post(b)
     assert c == 400 and js["ok"] is False and js["error"], (b, c, js)
 assert post(b"y" * 5000)[0] == 400
 assert state()["device"]["name"] == 'Büro "1"'
 assert post("€".encode() * 10)[0] == 200
+assert post("  \U0001F5A8 x\u00e9\ud7ff ".encode())[0] == 200      # 4, 2 and 3 byte characters
+# renames from several connections at once: what is in use is one of them, whole
+import threading
+want = {"Rename %d" % i: "rename-%d" % i for i in range(8)}
+ts = [threading.Thread(target=post, args=(n.encode(),)) for n in want]
+[t.start() for t in ts]; [t.join() for t in ts]
+st = state()
+assert want.get(st["device"]["name"]) == st["device"]["host"] and st["printers"][0]["name"] == st["device"]["name"], st["device"]
 try:
     urllib.request.urlopen(B + "/api/name")
     raise SystemExit("GET /api/name answered")

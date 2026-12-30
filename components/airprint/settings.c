@@ -1,6 +1,7 @@
 // Settings changed from the web UI (settings.h): the device's name.
 #include "settings.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -31,13 +32,20 @@ const char *settings_clean_name(const char *in, size_t len, char out[SETTINGS_NA
         unsigned char c = s[i];
         if (c < 0x20 || c == 0x7f)
             return "The name has a control character";
-        // UTF-8: the lead byte's continuation bytes must follow
+        // UTF-8: the lead byte's continuation bytes must follow, and the
+        // character must be in its shortest form, no surrogate, up to U+10FFFF
         size_t k = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : 4;
         if (k == 4 || i + k >= len + (k == 0))
             return "The name is not valid text";
-        for (size_t j = 1; j <= k; j++)
+        uint32_t cp = k == 0 ? c : k == 1 ? c & 0x1fu : k == 2 ? c & 0x0fu : c & 0x07u;
+        for (size_t j = 1; j <= k; j++) {
             if ((s[i + j] & 0xc0) != 0x80)
                 return "The name is not valid text";
+            cp = (cp << 6) | (s[i + j] & 0x3fu);
+        }
+        static const uint32_t least[4] = {0, 0x80, 0x800, 0x10000};
+        if (cp < least[k] || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+            return "The name is not valid text";
         i += k + 1;
     }
     memcpy(out, in, len);
@@ -109,14 +117,16 @@ bool settings_http(airprint_http_t *h, const char *method, const char *path)
         airprint_http_send(h, "405 Method Not Allowed", "text/plain", "use POST", 8);
         return true;
     }
-    // more than a name can be: the rest of the body is drained by the server
-    char raw[4 * SETTINGS_NAME_MAX];
+    // room for a name with spaces around it; a body that fills the buffer is
+    // longer than that and refused whole (never cut down to a name): the
+    // rest of it is drained by the server
+    char raw[4 * SETTINGS_NAME_MAX + 1];
     size_t len = 0;
     int r;
     while (len < sizeof(raw) && (r = airprint_http_read_body(h, raw + len, sizeof(raw) - len)) > 0)
         len += (size_t)r;
     char name[SETTINGS_NAME_MAX + 1];
-    const char *why = settings_clean_name(raw, len, name);
+    const char *why = len == sizeof(raw) ? "The name is too long" : settings_clean_name(raw, len, name);
     if (why) {
         reply(h, "400 Bad Request", false, "error", why);
         return true;

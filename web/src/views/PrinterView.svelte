@@ -7,7 +7,7 @@
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import FileCheck from '@lucide/svelte/icons/file-check';
   import { device, scannerPrinter, selectPrinter, setDeviceName, visiblePrinters, type Job, type PrinterState, type Supply } from '../lib/device.svelte';
-  import { hostFor, ippAddress, nameProblem, printable } from '../lib/devicestate';
+  import { hostFor, ippAddress, movedUrl, nameProblem, printable, queueNames } from '../lib/devicestate';
   import { DEFAULT_PATH, cancelJob, identifyPrinter, statusOk, statusText } from '../lib/ipp';
   import { addFile, formatSize, isSupported } from '../lib/files.svelte';
   import { openPrint, pickFiles, toast } from '../lib/ui.svelte';
@@ -46,6 +46,27 @@
   // the address the device has, or will have with the name typed in
   const hostShown = $derived(device.host ? (nameChanged && hostFor(nameValue)) || device.host : '');
 
+  // what the queues are (or will be) called: by model, not by how many there are
+  const queueNamesShown = $derived(queueNames(shown, nameValue.trim()).map((n) => `"${n}"`).join(', '));
+
+  // a page opened at the old host name moves to the new one. One move at a
+  // time: a second rename before it happens retargets it, from the name the
+  // page was opened at.
+  let moveTimer: ReturnType<typeof setTimeout> | undefined;
+  let moveFrom = '';
+  function moveTo(before: string, after: string) {
+    if (moveTimer !== undefined) clearTimeout(moveTimer);
+    else moveFrom = before;
+    moveTimer = undefined;
+    const url = movedUrl(location, moveFrom, after);
+    if (!url) return;
+    // (the new name takes a moment to be announced)
+    moveTimer = setTimeout(() => {
+      moveTimer = undefined;
+      location.assign(url);
+    }, 4000);
+  }
+
   async function saveName(e: Event) {
     e.preventDefault();
     if (!nameChanged || nameError || saving) return;
@@ -56,11 +77,7 @@
       nameDraft = null;
       if (device.host && device.host !== before) {
         toast(`Renamed to "${name}": this page is now at http://${device.host}.local/`, 'ok');
-        // opened at the old name: it stops answering, so move (the new one takes a moment to be announced)
-        if (location.hostname.toLowerCase() === `${before}.local`.toLowerCase()) {
-          const url = `${location.protocol}//${device.host}.local${location.port ? ':' + location.port : ''}/${location.hash}`;
-          setTimeout(() => location.assign(url), 4000);
-        }
+        moveTo(before, device.host);    // opened at the old name: it stops answering
       } else {
         toast(`Renamed to "${name}"`, 'ok');
       }
@@ -353,7 +370,7 @@
         {#if nameError}
           {nameError}
         {:else}
-          The name phones and computers show for the printers: {many ? `"<model> @ ${nameValue.trim()}"` : `"${nameValue.trim()}"`}.
+          The name phones and computers show for the printers: {queueNamesShown}.
           {#if hostShown}This page{nameChanged ? ' will be' : ' is'} at <b>http://{hostShown}.local/</b>.{/if}
           After a change, a device that saved a printer has to add it again.
         {/if}

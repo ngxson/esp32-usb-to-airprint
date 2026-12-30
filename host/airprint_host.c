@@ -10,6 +10,7 @@
 //                                   device without a driver
 //   FAKE_SCANNER_KBPS=800           emulated USB rate (0: no delays)
 //   SCAN_BUF_KB=7680                size of the shared buffer (the ESP32's PSRAM)
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -216,6 +217,9 @@ static const char *get_name(void *ctx)
 
 static int set_name(void *ctx, const char *name)
 {
+    // connections rename at once: one at a time, so both buffers are one rename's
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
     int n = s_name_cur ^ 1;
     snprintf(s_names[n][0], sizeof(s_names[n][0]), "%s", name);
     s_cfg0->name = s_names[n][0];
@@ -223,8 +227,11 @@ static int set_name(void *ctx, const char *name)
         snprintf(s_names[n][1], sizeof(s_names[n][1]), "%s @ %s", s_cfg1->make_model, name);
         s_cfg1->name = s_names[n][1];
     }
-    settings_hostname(name, s_hosts[n], sizeof(s_hosts[n]));
+    // as on the board: a name with no letter or digit keeps the host name in use
+    if (!settings_hostname(name, s_hosts[n], sizeof(s_hosts[n])))
+        snprintf(s_hosts[n], sizeof(s_hosts[n]), "%s", s_hosts[n ^ 1]);
     s_name_cur = n;
+    pthread_mutex_unlock(&lock);
     fprintf(stderr, "host: name set to \"%s\"\n", name);
     return 0;
 }

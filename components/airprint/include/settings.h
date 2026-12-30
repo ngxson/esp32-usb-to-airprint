@@ -25,7 +25,8 @@ extern "C" {
 
 typedef struct {
     const char *(*get_name)(void *ctx);
-    // name is valid (settings_clean_name); 0 = stored and in use
+    // name is valid (settings_clean_name); 0 = stored and in use. Called from
+    // several connections at once: the platform makes one rename at a time.
     int (*set_name)(void *ctx, const char *name);
     // the host name in use (after set_name: the new one); may be NULL
     const char *(*get_host)(void *ctx);
@@ -35,7 +36,8 @@ typedef struct {
 // hooks must stay valid
 void settings_init(const settings_hooks_t *hooks);
 // A name as typed into out: spaces trimmed. NULL if ok, else why not (empty,
-// longer than SETTINGS_NAME_MAX bytes, control characters, not UTF-8).
+// longer than SETTINGS_NAME_MAX bytes, control characters, not well-formed
+// UTF-8: overlong forms, surrogates and values past U+10FFFF are refused).
 const char *settings_clean_name(const char *in, size_t len, char out[SETTINGS_NAME_MAX + 1]);
 // The host name of a device with this name: its ASCII letters (lower case)
 // and digits, everything else a hyphen (none at the ends, no two in a row),

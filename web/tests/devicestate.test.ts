@@ -4,6 +4,8 @@ import {
   CANON_MARGINS,
   canScan,
   hostFor,
+  movedUrl,
+  queueNames,
   ippAddress,
   nameProblem,
   parseState,
@@ -179,4 +181,29 @@ test('the host name follows the name', () => {
   assert.equal(hostFor('Büro (2. OG)'), 'b-ro-2-og');
   assert.equal(hostFor('Canon MG2500 (ESP32)'), 'canon-mg2500-esp32');
   assert.equal(hostFor('€€€'), '');
+});
+
+test('a page at the old host name moves with a rename', () => {
+  const at = (hostname: string, port = '') => ({ protocol: 'http:', hostname, port, hash: '#/printer' });
+  assert.equal(movedUrl(at('old.local'), 'old', 'new'), 'http://new.local/#/printer');
+  assert.equal(movedUrl(at('OLD.local', '8631'), 'old', 'new'), 'http://new.local:8631/#/printer');
+  // opened at the plain name (LLMNR / NetBIOS): it stays plain
+  assert.equal(movedUrl(at('old'), 'Old', 'new'), 'http://new/#/printer');
+  // opened another way, or nothing moved
+  assert.equal(movedUrl(at('192.168.1.20'), 'old', 'new'), null);
+  assert.equal(movedUrl(at('other.local'), 'old', 'new'), null);
+  assert.equal(movedUrl(at('old.local'), 'old', 'old'), null);
+  assert.equal(movedUrl(at('old.local'), '', 'new'), null);
+});
+
+test('queue names follow the model, not the number of printers', () => {
+  const q = (path: string, model: string) => ({ path, model });
+  assert.deepEqual(queueNames([], 'Office'), ['Office']);
+  assert.deepEqual(queueNames([q('/ipp/print', 'Canon MG2500 series')], 'Office'), ['Office']);
+  // one printer that is not the built-in model
+  assert.deepEqual(queueNames([q('/ipp/brother-hl2140', 'Brother HL-2140')], 'Office'), ['Brother HL-2140 @ Office']);
+  assert.deepEqual(
+    queueNames([q('/ipp/print', 'Canon MG2500 series'), q('/ipp/brother-hl2140-2', 'Brother HL-2140')], 'Office'),
+    ['Office', 'Brother HL-2140 @ Office 2'],
+  );
 });

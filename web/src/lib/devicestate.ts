@@ -163,6 +163,35 @@ export function hostFor(name: string): string {
     .replace(/-+$/, '');
 }
 
+// Where a page opened at the device's old host name goes after a rename:
+// the same page at the new name, in the form it was opened with
+// (<host>.local, or the plain <host> that LLMNR / NetBIOS answer). null
+// when the page was opened another way (an IP address): it stays.
+export function movedUrl(
+  loc: { protocol: string; hostname: string; port: string; hash: string },
+  before: string,
+  after: string,
+): string | null {
+  if (!before || !after || before.toLowerCase() === after.toLowerCase()) return null;
+  const at = loc.hostname.toLowerCase();
+  const b = before.toLowerCase();
+  const host = at === `${b}.local` ? `${after}.local` : at === b ? after : '';
+  if (!host) return null;
+  return `${loc.protocol}//${host}${loc.port ? ':' + loc.port : ''}/${loc.hash}`;
+}
+
+// The queue names a device name gives (airprint_esp.c): the built-in model's
+// queue (/ipp/print) is the name itself, any other model "<model> @ <name>",
+// a second printer of a model " 2".
+export function queueNames(printers: Pick<PrinterState, 'path' | 'model'>[], name: string): string[] {
+  if (!printers.length) return [name];
+  return printers.map((p) => {
+    if (p.path === '/ipp/print' || !p.model) return name;
+    const n = /-([2-9])$/.exec(p.path);
+    return `${p.model} @ ${name}${n ? ' ' + n[1] : ''}`;
+  });
+}
+
 // The address to type into Windows ("Add manually" -> "Select a shared
 // printer by name"): IPP over http on port 631. A page served from another
 // port (the host server, which answers IPP there too) keeps that port.

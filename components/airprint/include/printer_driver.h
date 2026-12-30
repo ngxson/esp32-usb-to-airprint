@@ -59,6 +59,8 @@ typedef struct printer_driver {
     const char *usb_mfg;        // IEEE 1284 MFG and MDL: the mDNS record, and how
     const char *usb_mdl;        // printer_driver_match recognises the device
     uint16_t usb_vid, usb_pid;  // the device's USB ids, 0 = unknown (matched by usb_mdl)
+    bool usb_mdl_prefix;        // the device's MDL only has to start with usb_mdl, its MFG is not
+                                // compared (a model whose other modes' Device IDs have not been seen)
     bool color;                 // colour printing (else gray only)
     uint8_t scanner;            // PRINTER_SCANNER_*: the device's scanner protocol, NONE = no supported scanner
     bool duplex;                // prints both sides; the client turns the back of a long-edge

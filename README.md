@@ -31,6 +31,7 @@ Turns any USB-only printers into a wireless printer and scanner. An ESP32-S3 boa
 | Brother HL-L2300D | Black and white, 600 dpi, single-sided (Letter, A4, Legal, A5) | No scanner | [#13](https://github.com/ngxson/esp32-usb-to-airprint/pull/13) |
 | Grozziie TP732H | Thermal labels, 80 × 130 mm at 203 dpi | No scanner | [#10](https://github.com/ngxson/esp32-usb-to-airprint/pull/10) |
 | HP Deskjet 2540 | Colour, 300 and 600 dpi | Not supported | [#22](https://github.com/ngxson/esp32-usb-to-airprint/pull/22) |
+| Rongta RP425 | Thermal labels up to 4 in wide at 203 dpi, in ZPL mode (TSPL mode untested) | No scanner | |
 | Kyocera FS-1040 | Black and white, 600 dpi | No scanner | [#14](https://github.com/ngxson/esp32-usb-to-airprint/pull/14) |
 
 ### Expected to work

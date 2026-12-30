@@ -5,7 +5,7 @@ CFLAGS += -ffp-contract=off
 BJL = ../components/canon_bjl/canon_bjl.c ../components/canon_bjl/testpage.c ../components/canon_bjl/bjl_render.c
 AIRPRINT = ../components/airprint/airprint.c ../components/airprint/ipp.c ../components/airprint/raster.c \
            ../components/airprint/events.c ../components/airprint/printer_driver.c
-PRINTERS = ../components/printers/printers.c ../components/printers/canon_pixma.c ../components/printers/canon_ufr2.c ../components/printers/tp_label.c \
+PRINTERS = ../components/printers/printers.c ../components/printers/canon_pixma.c ../components/printers/canon_ufr2.c ../components/printers/tp_label.c ../components/printers/tspl_label.c \
            ../components/printers/brother_hbp.c ../components/printers/brother_laser.c \
            ../components/printers/hp_pcl3gui.c ../components/printers/hp_deskjet.c \
            ../components/printers/kyocera_kpsl.c ../components/printers/jbig/jbig.c ../components/printers/jbig/jbig_ar.c

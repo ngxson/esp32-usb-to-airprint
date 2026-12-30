@@ -10,6 +10,7 @@
 //                                   device without a driver
 //   FAKE_SCANNER_KBPS=800           emulated USB rate (0: no delays)
 //   SCAN_BUF_KB=7680                size of the shared buffer (the ESP32's PSRAM)
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,7 +24,9 @@
 #include "fake_scanner.h"
 #include "webdav.h"
 #include "oled_ui.h"
+#include "names.h"
 #include "scan_service.h"
+#include "settings.h"
 #include "shared_buf.h"
 #include "webui.h"
 
@@ -188,10 +191,52 @@ static bool http_handler(void *ctx, airprint_http_t *h, const char *method, cons
         send_oled(h);
         return true;
     }
-    return webdav_http(h, method, path) || scan_service_http(h, method, path) || events_http(h, method, path) || webui_http(h, method, path);
+    return webdav_http(h, method, path) || scan_service_http(h, method, path) || events_http(h, method, path) ||
+           settings_http(h, method, path) || webui_http(h, method, path);
 }
 
 static volatile sig_atomic_t s_button;
+
+// The device's name (settings.h), in memory here: printer 0 has it as its
+// name, a second printer is "<model> @ <name>" once one is set. Readers may
+// hold the name before: two buffers, as on the board.
+static airprint_config_t *s_cfg0, *s_cfg1;
+static char s_names[2][2][96];
+static char s_hosts[2][64];     // what the board's host name would be; nothing here resolves it
+static int s_name_cur;
+
+static const char *get_host(void *ctx)
+{
+    return s_hosts[s_name_cur];
+}
+
+static const char *get_name(void *ctx)
+{
+    return s_cfg0->name;
+}
+
+static int set_name(void *ctx, const char *name)
+{
+    // connections rename at once: one at a time, so both buffers are one rename's
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    int n = s_name_cur ^ 1;
+    snprintf(s_names[n][0], sizeof(s_names[n][0]), "%s", name);
+    s_cfg0->name = s_names[n][0];
+    if (s_cfg1 && s_cfg1->driver) {
+        snprintf(s_names[n][1], sizeof(s_names[n][1]), "%s @ %s", s_cfg1->make_model, name);
+        s_cfg1->name = s_names[n][1];
+    }
+    // as on the board: a name with no letter or digit keeps the host name in use
+    if (!settings_hostname(name, s_hosts[n], sizeof(s_hosts[n])))
+        snprintf(s_hosts[n], sizeof(s_hosts[n]), "%s", s_hosts[n ^ 1]);
+    s_name_cur = n;
+    pthread_mutex_unlock(&lock);
+    fprintf(stderr, "host: name set to \"%s\"\n", name);
+    return 0;
+}
+
+static const settings_hooks_t s_settings = {.get_name = get_name, .set_name = set_name, .get_host = get_host};
 
 static void on_usr1(int sig)
 {
@@ -278,6 +323,14 @@ int main(int argc, char **argv)
     fprintf(stderr, "host: scanner emulated at %u KB/s, %u KB buffer\n", kbps, (unsigned)buf_kb);
     events_add_source("printers", airprint_printers_json, NULL);
     events_add_source("scan", scan_service_status_json, NULL);
+    s_cfg0 = &cfg;
+    s_cfg1 = second ? &cfg2 : NULL;
+    settings_hostname(cfg.name, s_hosts[0], sizeof(s_hosts[0]));
+    settings_init(&s_settings);
+    events_add_source("device", settings_json, NULL);
+    // NAMES_PORT=<n>: the plain-name responder (names.h) on UDP n (NetBIOS) and n + 1 (LLMNR), for the tests
+    if (getenv("NAMES_PORT"))
+        names_start(get_host, NULL, NULL, atoi(getenv("NAMES_PORT")), atoi(getenv("NAMES_PORT")) + 1);
     if (airprint_start(&cfg) != 0 || (second && airprint_add_printer(&cfg2) != 1) || events_start() != 0)
         return 1;
     signal(SIGUSR1, on_usr1);

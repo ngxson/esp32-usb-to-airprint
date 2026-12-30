@@ -1,5 +1,5 @@
 // The server's live state (GET /events, /api/state; components/airprint/events.c):
-// {"printers": [P0, P1], "scan": {...}}. Plain TypeScript (no imports, no
+// {"printers": [P0, P1], "scan": {...}, "device": {"name": ..., "name_max": 32, "host": ...}}. Plain TypeScript (no imports, no
 // runes) so the node tests can load it; device.svelte.ts keeps it reactive.
 
 export interface Supply {
@@ -82,6 +82,9 @@ export interface ScanState {
 export interface DeviceState {
   printers: PrinterState[];
   scan: ScanState | null;
+  name: string; // the device's name (printers are announced under it), '' = cannot be set
+  nameMax: number; // bytes of UTF-8
+  host: string; // the host name (<host>.local), '' = unknown
 }
 
 // the MG2500's (canon_bjl), for anything the server leaves out
@@ -121,11 +124,80 @@ function printerOf(raw: Partial<PrinterState> | null | undefined, i: number): Pr
   };
 }
 
-export function parseState(js: { printers?: Partial<PrinterState>[]; scan?: ScanState | null } | null): DeviceState {
+export function parseState(
+  js: {
+    printers?: Partial<PrinterState>[];
+    scan?: ScanState | null;
+    device?: { name?: string; name_max?: number; host?: string } | null;
+  } | null,
+): DeviceState {
   return {
     printers: Array.isArray(js?.printers) ? js.printers.map(printerOf) : [],
     scan: js?.scan ?? null,
+    name: typeof js?.device?.name === 'string' ? js.device.name : '',
+    nameMax: num(js?.device?.name_max, 32),
+    host: typeof js?.device?.host === 'string' ? js.device.host : '',
   };
+}
+
+// A device name as the server takes it (settings.c): trimmed, 1..max bytes
+// of UTF-8, no control characters. Returns why not, or '' when it is fine.
+export function nameProblem(name: string, max: number): string {
+  const t = name.trim();
+  if (!t) return 'Enter a name';
+  if (/[\u0000-\u001f\u007f]/.test(t)) return 'The name has a character that cannot be used';
+  if (new TextEncoder().encode(t).length > max) return 'The name is too long';
+  return '';
+}
+
+// The host name the device takes for a name (settings_hostname in
+// settings.c): ASCII letters in lower case and digits, anything else a
+// hyphen, none at the ends or doubled; '' when nothing is left (the device
+// then keeps the host name it has).
+export function hostFor(name: string): string {
+  return name
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase()
+    .slice(0, 63)
+    .replace(/-+$/, '');
+}
+
+// Where a page opened at the device's old host name goes after a rename:
+// the same page at the new name, in the form it was opened with
+// (<host>.local, or the plain <host> that LLMNR / NetBIOS answer). null
+// when the page was opened another way (an IP address): it stays.
+export function movedUrl(
+  loc: { protocol: string; hostname: string; port: string; hash: string },
+  before: string,
+  after: string,
+): string | null {
+  if (!before || !after || before.toLowerCase() === after.toLowerCase()) return null;
+  const at = loc.hostname.toLowerCase();
+  const b = before.toLowerCase();
+  const host = at === `${b}.local` ? `${after}.local` : at === b ? after : '';
+  if (!host) return null;
+  return `${loc.protocol}//${host}${loc.port ? ':' + loc.port : ''}/${loc.hash}`;
+}
+
+// The queue names a device name gives (airprint_esp.c): the built-in model's
+// queue (/ipp/print) is the name itself, any other model "<model> @ <name>",
+// a second printer of a model " 2".
+export function queueNames(printers: Pick<PrinterState, 'path' | 'model'>[], name: string): string[] {
+  if (!printers.length) return [name];
+  return printers.map((p) => {
+    if (p.path === '/ipp/print' || !p.model) return name;
+    const n = /-([2-9])$/.exec(p.path);
+    return `${p.model} @ ${name}${n ? ' ' + n[1] : ''}`;
+  });
+}
+
+// The address to type into Windows ("Add manually" -> "Select a shared
+// printer by name"): IPP over http on port 631. A page served from another
+// port (the host server, which answers IPP there too) keeps that port.
+export function ippAddress(p: PrinterState, hostname: string, port: string): string {
+  const host = hostname.includes(':') && !hostname.startsWith('[') ? `[${hostname}]` : hostname;
+  return `http://${host}:${port && port !== '80' ? port : '631'}${p.path}`;
 }
 
 // a queue clients can print to

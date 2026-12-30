@@ -126,7 +126,7 @@ if [ -n "${AIRPRINT:-}" ]; then
     pkill -f "airprint_host 863[12]" 2>/dev/null || true     # stale servers from an aborted run
     PPD=tools/testdata/raster_test.ppd
     DOCS=/usr/share/cups/ipptool
-    (cd host && exec ./airprint_host $PORT > out/airprint.log 2>&1) &
+    (cd host && NAMES_PORT=8637 exec ./airprint_host $PORT > out/airprint.log 2>&1) &
     SERVER=$!
     trap 'kill $SERVER 2>/dev/null' EXIT
     sleep 1
@@ -136,6 +136,96 @@ if [ -n "${AIRPRINT:-}" ]; then
         grep -A3 '\[FAIL\]' <<<"$r" | grep -E "FAIL|EXPECTED" || true
     done
     echo "(expected: ipp-everywhere fails only on image/jpeg, which AirPrint never uses)"
+    echo "== the device's name (POST /api/name): set, in the state and in IPP, the host name follows, refused when invalid, set back"
+    python3 - <<'PYEOF'
+import json, subprocess, urllib.request, urllib.error
+B = "http://localhost:8631"
+def state():
+    return json.load(urllib.request.urlopen(B + "/api/state"))
+def post(body):
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(B + "/api/name", data=body, method="POST"))
+        return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+before = state()["device"]["name"]
+assert state()["device"]["name_max"] == 32
+c, js = post("  Büro \"1\" ".encode())
+assert c == 200 and js == {"ok": True, "name": 'Büro "1"', "host": "b-ro-1"}, (c, js)
+for name, host in [("ESPAirPrint", "espairprint"), ("My Printers", "my-printers"), ("Büro (2. OG)", "b-ro-2-og"),
+                   ("Canon MG2500 (ESP32)", "canon-mg2500-esp32"), ("-a--b-", "a-b"),
+                   ("€€€", "a-b")]:        # no letter or digit: the host name in use stays
+    c, js = post(name.encode())
+    assert c == 200 and js["host"] == host and state()["device"]["host"] == host, (name, js)
+# the plain host name over NetBIOS (UDP 8637) and LLMNR (8638): names.c
+import socket, struct
+def ask(port, msg):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(1)
+    s.sendto(msg, ("127.0.0.1", port))
+    try:
+        return s.recvfrom(512)[0]
+    except socket.timeout:
+        return None
+def nbns(name, kind=0):
+    raw = name.upper().ljust(15).encode() + bytes([kind])
+    enc = bytes(b for c in raw for b in (65 + (c >> 4), 65 + (c & 15)))
+    return struct.pack(">HHHHHH", 0x4242, 0x0110, 1, 0, 0, 0) + b"\x20" + enc + b"\0" + struct.pack(">HH", 0x20, 1)
+def llmnr(name, qtype=1):
+    return struct.pack(">HHHHHH", 0x5151, 0, 1, 0, 0, 0) + bytes([len(name)]) + name.encode() + b"\0" + struct.pack(">HH", qtype, 1)
+assert post(b"My Printers")[0] == 200
+lo = bytes([127, 0, 0, 1])
+r = ask(8637, nbns("my-printers"))
+assert r and len(r) == 62 and r[:2] == b"\x42\x42" and r[2] & 0x80 and r[6:8] == b"\0\1" and r[-4:] == lo, r
+assert r[12:46] == nbns("my-printers")[12:46] and r[46:50] == b"\0\x20\0\1" and r[54:58] == b"\0\6\0\0"
+assert ask(8637, nbns("MY-PRINTERS", 0x20))[-4:] == lo
+assert ask(8637, nbns("my-printer")) is None and ask(8637, nbns("my-printers", 3)) is None
+assert ask(8637, nbns("my-printers")[:40]) is None
+r = ask(8638, llmnr("My-Printers"))
+assert r and r[:2] == b"\x51\x51" and r[2] == 0x80 and r[4:8] == b"\0\1\0\1", r
+q = llmnr("My-Printers")
+assert r[12:len(q)] == q[12:] and r[len(q):] == b"\xc0\x0c\0\1\0\1\0\0\0\x1e\0\4" + lo
+r = ask(8638, llmnr("my-printers", 28))
+assert r and r[6:8] == b"\0\0" and len(r) == len(q), r      # AAAA: ours, no address
+assert ask(8638, llmnr("my-printers", 255))[-4:] == lo
+assert ask(8638, llmnr("my-printer")) is None and ask(8638, llmnr("my-printersx")) is None
+assert ask(8638, llmnr("my-printers", 16)) is None and ask(8638, b"\0" * 12) is None
+# after a rename the old name is gone; a name over 15 characters: LLMNR only
+assert post(b"Canon MG2500 (ESP32)")[0] == 200
+assert ask(8638, llmnr("my-printers")) is None and ask(8637, nbns("my-printers")) is None
+assert ask(8638, llmnr("canon-mg2500-esp32"))[-4:] == lo and ask(8637, nbns("canon-mg2500-es")) is None
+assert post("  Büro \"1\" ".encode())[0] == 200
+st = state()
+assert st["device"]["name"] == 'Büro "1"' and st["printers"][0]["name"] == 'Büro "1"', st["device"]
+ipp = subprocess.run(["ipptool", "-tv", "ipp://localhost:8631/ipp/print", "get-printer-attributes.test"],
+                     capture_output=True, text=True).stdout
+assert 'printer-name (nameWithoutLanguage) = Büro \\"1\\"' in ipp, "IPP printer-name"
+bad = [b"", b"   ", b"x" * 33, b"a\tb", b"caf\xe9", b"\xe2\x82", "€".encode() * 11,
+       b"a\xc0\xafb", b"\xe0\x80\xaf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xf8\x88\x80\x80\x80",  # overlong, surrogate, > U+10FFFF
+       b"ok" + b" " * 200 + b"x", b"ok" + b" " * 126 + b"\x01"]     # a longer body is never cut down to a name
+for b in bad:
+    c, js = post(b)
+    assert c == 400 and js["ok"] is False and js["error"], (b, c, js)
+assert post(b"y" * 5000)[0] == 400
+assert state()["device"]["name"] == 'Büro "1"'
+assert post("€".encode() * 10)[0] == 200
+assert post("  \U0001F5A8 x\u00e9\ud7ff ".encode())[0] == 200      # 4, 2 and 3 byte characters
+# renames from several connections at once: what is in use is one of them, whole
+import threading
+want = {"Rename %d" % i: "rename-%d" % i for i in range(8)}
+ts = [threading.Thread(target=post, args=(n.encode(),)) for n in want]
+[t.start() for t in ts]; [t.join() for t in ts]
+st = state()
+assert want.get(st["device"]["name"]) == st["device"]["host"] and st["printers"][0]["name"] == st["device"]["name"], st["device"]
+try:
+    urllib.request.urlopen(B + "/api/name")
+    raise SystemExit("GET /api/name answered")
+except urllib.error.HTTPError as e:
+    assert e.code == 405, e.code
+c, js = post(before.encode())
+assert c == 200 and state()["printers"][0]["name"] == before
+print("name: set, shown in /api/state and IPP, the host name follows it and answers LLMNR and NetBIOS lookups, %d invalid names refused, set back to the default" % (len(bad) + 1))
+PYEOF
     rm -f host/out/job-*.prn
     cupsfilter -p $PPD -m image/urf $DOCS/document-a4.pdf > $OUT/doc-a4.urf 2>/dev/null
     cupsfilter -p $PPD -m image/pwg-raster $DOCS/document-a4.pdf > $OUT/doc-a4.pwg 2>/dev/null

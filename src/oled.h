@@ -10,6 +10,8 @@
 #include <stdbool.h>
 
 void oled_start(const char *hostname);
+// the host name changed; the string must stay valid
+void oled_set_hostname(const char *hostname);
 // A button was pressed: keeps the screen on, or turns it back on. Returns
 // true if it was off (the press only wakes it), false otherwise (also without
 // a display).

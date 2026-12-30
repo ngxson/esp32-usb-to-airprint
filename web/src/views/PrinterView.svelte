@@ -6,7 +6,8 @@
   import CircleStop from '@lucide/svelte/icons/circle-stop';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import FileCheck from '@lucide/svelte/icons/file-check';
-  import { device, scannerPrinter, selectPrinter, visiblePrinters, type Job, type PrinterState, type Supply } from '../lib/device.svelte';
+  import { device, scannerPrinter, selectPrinter, setDeviceName, visiblePrinters, type Job, type PrinterState, type Supply } from '../lib/device.svelte';
+  import { hostFor, ippAddress, nameProblem, printable } from '../lib/devicestate';
   import { DEFAULT_PATH, cancelJob, identifyPrinter, statusOk, statusText } from '../lib/ipp';
   import { addFile, formatSize, isSupported } from '../lib/files.svelte';
   import { openPrint, pickFiles, toast } from '../lib/ui.svelte';
@@ -18,6 +19,57 @@
   const shown = $derived(visiblePrinters());
   const many = $derived(shown.length > 1);
   let input: HTMLInputElement;
+
+  // adding a printer on Windows: no page can install one, so the address to
+  // type in, and a link that opens Windows' printer settings
+  const windows = /Windows/.test(navigator.userAgent);
+  const queues = $derived(shown.filter(printable));
+  const address = (p: PrinterState) => ippAddress(p, location.hostname, location.port);
+
+  // http:// has no clipboard API: select the address, and try the old command
+  function copyAddress(e: Event) {
+    const el = e.currentTarget as HTMLInputElement;
+    el.select();
+    try {
+      if (document.execCommand('copy')) toast('Address copied', 'ok');
+    } catch {
+      /* selected: Ctrl+C does it */
+    }
+  }
+
+  // the device's name: the field follows the device until it is edited
+  let nameDraft = $state<string | null>(null);
+  let saving = $state(false);
+  const nameValue = $derived(nameDraft ?? device.name);
+  const nameChanged = $derived(nameValue.trim() !== device.name);
+  const nameError = $derived(nameChanged ? nameProblem(nameValue, device.nameMax) : '');
+  // the address the device has, or will have with the name typed in
+  const hostShown = $derived(device.host ? (nameChanged && hostFor(nameValue)) || device.host : '');
+
+  async function saveName(e: Event) {
+    e.preventDefault();
+    if (!nameChanged || nameError || saving) return;
+    saving = true;
+    try {
+      const before = device.host;
+      const name = await setDeviceName(nameValue);
+      nameDraft = null;
+      if (device.host && device.host !== before) {
+        toast(`Renamed to "${name}": this page is now at http://${device.host}.local/`, 'ok');
+        // opened at the old name: it stops answering, so move (the new one takes a moment to be announced)
+        if (location.hostname.toLowerCase() === `${before}.local`.toLowerCase()) {
+          const url = `${location.protocol}//${device.host}.local${location.port ? ':' + location.port : ''}/${location.hash}`;
+          setTimeout(() => location.assign(url), 4000);
+        }
+      } else {
+        toast(`Renamed to "${name}"`, 'ok');
+      }
+    } catch (err) {
+      toast(`Cannot rename: ${(err as Error).message}`, 'error');
+    } finally {
+      saving = false;
+    }
+  }
 
   function activeJob(p: PrinterState): Job | undefined {
     return p.jobs.find((j) => j.id === p.active && (j.state === 'processing' || j.state === 'pending'));
@@ -280,6 +332,57 @@
 
   <input bind:this={input} type="file" accept="application/pdf,image/*" hidden onchange={upload} />
 
+  {#if device.name}
+    <section class="card card-pad tips">
+      <h2>Name</h2>
+      <form class="row wrap" onsubmit={saveName}>
+        <input
+          class="input grow"
+          type="text"
+          aria-label="Name"
+          autocomplete="off"
+          maxlength={device.nameMax}
+          value={nameValue}
+          oninput={(e) => (nameDraft = e.currentTarget.value)}
+        />
+        <button class="btn primary" type="submit" disabled={!nameChanged || !!nameError || saving || !device.online}>
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </form>
+      <p class="muted small name-note">
+        {#if nameError}
+          {nameError}
+        {:else}
+          The name phones and computers show for the printers: {many ? `"<model> @ ${nameValue.trim()}"` : `"${nameValue.trim()}"`}.
+          {#if hostShown}This page{nameChanged ? ' will be' : ' is'} at <b>http://{hostShown}.local/</b>.{/if}
+          After a change, a device that saved a printer has to add it again.
+        {/if}
+      </p>
+    </section>
+  {/if}
+
+  {#if queues.length}
+    <section class="card card-pad tips">
+      <h2>Add to Windows</h2>
+      <p class="muted small">
+        Windows needs no driver from the printer's maker: it prints with its own "Microsoft IPP Class Driver". In
+        Settings → Bluetooth &amp; devices → Printers &amp; scanners choose Add device and pick the printer by its name
+        below. If it is not listed: Add manually → "Select a shared printer by name", and paste its address.
+      </p>
+      <ul class="queues">
+        {#each queues as p (p.id)}
+          <li>
+            <div class="ellipsis">{p.name || p.model}</div>
+            <input class="input" type="text" readonly aria-label="Address of {p.name || p.model}" value={address(p)} onclick={copyAddress} />
+          </li>
+        {/each}
+      </ul>
+      {#if windows}
+        <a class="btn" href="ms-settings:printers">Open Windows printer settings</a>
+      {/if}
+    </section>
+  {/if}
+
   <section class="card card-pad tips">
     <h2>Other ways to print</h2>
     <p class="muted small">
@@ -385,6 +488,22 @@
   }
   .tips h2 {
     margin-bottom: 6px;
+  }
+  .name-note {
+    margin-top: 8px;
+  }
+  .queues {
+    list-style: none;
+    margin: 12px 0;
+    padding: 0;
+    display: grid;
+    gap: 10px;
+  }
+  .queues .input {
+    width: 100%;
+    margin-top: 4px;
+    font-family: ui-monospace, monospace;
+    font-size: 13px;
   }
   @media (max-width: 900px) {
     .grid {

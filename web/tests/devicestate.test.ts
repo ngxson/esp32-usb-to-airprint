@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {
   CANON_MARGINS,
   canScan,
+  hostFor,
+  ippAddress,
+  nameProblem,
   parseState,
   pickPrinter,
   printable,
@@ -140,4 +143,40 @@ test('missing fields get the MG2500 defaults', () => {
   assert.deepEqual(st.printers[0].margins, CANON_MARGINS);
   assert.deepEqual(st.printers[0].resolutions, [300, 600]);
   assert.equal(st.scan, null);
+});
+
+test('the device name', () => {
+  const st = parseState({ printers: [canon], scan, device: { name: 'Office', name_max: 32 } } as never);
+  assert.equal(st.name, 'Office');
+  assert.equal(st.nameMax, 32);
+  // an older server: no name, so the page offers no field
+  assert.equal(parseState({ printers: [canon], scan } as never).name, '');
+  assert.equal(nameProblem('  Office ', 32), '');
+  assert.notEqual(nameProblem('   ', 32), '');
+  assert.notEqual(nameProblem('a\tb', 32), '');
+  assert.equal(nameProblem('x'.repeat(32), 32), '');
+  assert.notEqual(nameProblem('x'.repeat(33), 32), '');
+  // bytes, not characters: 11 x 3 bytes
+  assert.notEqual(nameProblem('€'.repeat(11), 32), '');
+  assert.equal(nameProblem('€'.repeat(10), 32), '');
+});
+
+test('the address for Windows', () => {
+  const st = parseState({ printers: [canon, brother], scan } as never);
+  assert.equal(ippAddress(st.printers[0], '192.168.1.20', ''), 'http://192.168.1.20:631/ipp/print');
+  assert.equal(ippAddress(st.printers[1], 'box.local', '80'), `http://box.local:631${st.printers[1].path}`);
+  // the host server: IPP on the page's own port
+  assert.equal(ippAddress(st.printers[0], 'localhost', '8631'), 'http://localhost:8631/ipp/print');
+});
+
+test('the host name follows the name', () => {
+  const st = parseState({ printers: [canon], scan, device: { name: 'ESPAirPrint', name_max: 32, host: 'espairprint' } } as never);
+  assert.equal(st.host, 'espairprint');
+  assert.equal(parseState({ printers: [canon], scan } as never).host, '');
+  // the same cases as tools/run_tests.sh checks on the server
+  assert.equal(hostFor('ESPAirPrint'), 'espairprint');
+  assert.equal(hostFor('  My Printers '), 'my-printers');
+  assert.equal(hostFor('Büro (2. OG)'), 'b-ro-2-og');
+  assert.equal(hostFor('Canon MG2500 (ESP32)'), 'canon-mg2500-esp32');
+  assert.equal(hostFor('€€€'), '');
 });

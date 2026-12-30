@@ -294,15 +294,16 @@ void app_main(void)
         debug_log_start(64 * 1024);
     ESP_ERROR_CHECK(status_led_init());
     status_led_set(LED_NO_WIFI);
-    oled_start(HOSTNAME);
+    const char *host = airprint_esp_hostname(HOSTNAME);
+    oled_start(host);
     ESP_ERROR_CHECK(usb_printer_start(on_printer, print_job_accept));
     xTaskCreate(button_task, "button", 3072, NULL, 5, NULL);
     ESP_LOGI(TAG, "ready: press BOOT (or GPIO%d) to scan, twice for a test page", CONFIG_PRINT_BUTTON2_GPIO);
 
     xTaskCreate(ota_confirm_task, "ota_confirm", 3072, NULL, 2, NULL);
     // AirPrint; the printer keeps working locally if WiFi isn't configured
-    if (wifi_start(HOSTNAME) == ESP_OK) {
-        if (airprint_esp_start(HOSTNAME, on_airprint_job) != ESP_OK)
+    if (wifi_start(host) == ESP_OK) {
+        if (airprint_esp_start(host, on_airprint_job) != ESP_OK)
             ESP_LOGE(TAG, "AirPrint failed to start");
         if (debug)
             s_debug_server_up = debug_server_start(device_busy) == ESP_OK;

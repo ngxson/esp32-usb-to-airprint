@@ -33,6 +33,9 @@ export const device = $state({
   dav: null as { enabled: number; auto: number; busy: number; last: number } | null,
   printers: [] as PrinterState[],
   scan: null as ScanState | null,
+  name: '', // the device's name, '' = the server cannot change it
+  nameMax: 32,
+  host: '', // <host>.local
   chosen: savedChoice(), // the printer picked in the print dialog
 });
 
@@ -70,6 +73,9 @@ function apply(js: unknown) {
   const st = parseState(js as Parameters<typeof parseState>[0]);
   device.printers = st.printers;
   device.scan = st.scan;
+  device.name = st.name;
+  device.nameMax = st.nameMax;
+  device.host = st.host;
   device.dav = (js as { webdav?: typeof device.dav }).webdav ?? null;
   device.loaded = true;
   for (const fn of [...listeners]) fn(prev);
@@ -114,4 +120,16 @@ export async function refresh() {
 export function inkSummary(p: PrinterState | null): string {
   if (!p || !p.supplies.length) return '';
   return p.supplies.map((s) => `${s.name} ${s.level >= 0 ? s.level + '%' : '?'}`).join(' · ');
+}
+
+// Renames the device: its printers are announced under the new name at once.
+// The host name follows the name: a page opened at the old <host>.local has
+// to move to the new one.
+export async function setDeviceName(name: string): Promise<string> {
+  const r = await fetch('/api/name', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: name.trim() });
+  const js = (await r.json().catch(() => null)) as { ok?: boolean; name?: string; host?: string; error?: string } | null;
+  if (!r.ok || !js?.ok) throw new Error(js?.error || `HTTP ${r.status}`);
+  device.name = js.name || name.trim();
+  if (js.host) device.host = js.host;
+  return device.name;
 }

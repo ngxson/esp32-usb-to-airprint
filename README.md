@@ -80,10 +80,12 @@ Optionally: a SSD1315 OLED screen and a 3D-printed case, see later in this tutor
    ```
    WIFI_SSID=your-network
    WIFI_PASSWORD=your-password
-   PRINTER_NAME=Canon MG2500 (ESP32)
-   HOSTNAME=canon-mg2500
+   PRINTER_NAME=ESPAirPrint
+   HOSTNAME=espairprint
    MODE=debug
    ```
+   `PRINTER_NAME` is the name your devices show for the printer at first; you can change it later on the board's web page (Printer, "Name") without flashing again. The web address then follows the name: "My Printers" becomes `http://my-printers.local/`.
+
    `MODE=debug` lets you update the board over WiFi later (see below); `MODE=normal` does without. `.env` is git-ignored, so your WiFi password stays local.
 
 **Step 3: Flash.** Connect the board's **COM** port to your computer and run `pio run -t upload`. PlatformIO finds the board's serial port; if several are connected, add `--upload-port /dev/cu.usbmodem…`.
@@ -94,7 +96,7 @@ Plug the printer to the port labelled "USB"
 
 NOTE: You may also need to bridge the "USB-OTG" solder join on the board, so that it supplies 5V to the printer. While the printer doesn't actively use 5V, it sense the USB plug using this signal.
 
-- **The web app:** open `http://canon-mg2500.local/` (your `HOSTNAME`) on your phone or computer.
+- **The web app:** open `http://espairprint.local/` (your `HOSTNAME`, or the name you set on the page) on your phone or computer.
 - **The button on the board** (BOOT, or one on GPIO4): press to scan, press twice for a test page, hold 2 s to cancel.
 - **Print from a phone or a Mac:** on an iPhone, Share → Print and pick the printer. On a Mac, add it in System Settings → Printers & Scanners.
 - **Scan on a Mac:** open Image Capture (or Preview → File → Import from Scanner) and pick the printer.

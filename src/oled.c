@@ -32,7 +32,7 @@ static const char *TAG = "oled";
 #define COLUMN_OFFSET 0
 #endif
 
-static const char *s_hostname;
+static const char *volatile s_hostname;
 static i2c_master_bus_handle_t s_bus;
 static i2c_master_dev_handle_t s_dev;
 static uint16_t s_addr;
@@ -280,6 +280,11 @@ static void oled_task(void *arg)
         }
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(PERIOD_MS));
     }
+}
+
+void oled_set_hostname(const char *hostname)
+{
+    s_hostname = hostname;
 }
 
 void oled_start(const char *hostname)

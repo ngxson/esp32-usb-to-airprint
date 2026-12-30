@@ -18,10 +18,16 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "local_config.h"
+#include "esp_netif.h"
 #include "mdns.h"
+#include "names.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "oled.h"
 #include "print_job.h"
 #include "printer_driver.h"
 #include "scan_service.h"
+#include "settings.h"
 #include "shared_buf.h"
 #include "status_led.h"
 #include "usb_printer.h"
@@ -58,7 +64,26 @@ typedef struct {
 
 static slot_t s_slots[USB_PRINTER_SLOTS];
 static int s_nslots;                // slots registered with the IPP server
-static char s_hostname[64];
+// The device's name: PRINTER_NAME (.env) until one is set from the web UI
+// (POST /api/name), which is kept in NVS. Other tasks read it while it
+// changes: the name before stays valid until the next change.
+#define NVS_NAMESPACE "printsrv"
+#define NVS_NAME_KEY "name"
+static char s_name[2][SETTINGS_NAME_MAX + 1];
+static int s_name_cur;
+static const char *volatile s_name_live = PRINTER_NAME;
+
+static const char *device_name(void)
+{
+    return s_name_live;
+}
+
+// The host name (<host>.local): HOSTNAME (.env) until a name is set from the
+// web UI, then that name's settings_hostname(). Two buffers, as the name.
+static char s_host[2][64];
+static int s_host_cur;
+static const char *volatile s_host_live = "";
+static bool s_settings_loaded;
 static uint8_t s_mac[6];
 static SemaphoreHandle_t s_identity_lock;   // the announced models (airprint_esp_driver_changed)
 static const printer_driver_t *s_scan_drv;  // the model eSCL names
@@ -283,7 +308,8 @@ static int dev_job_close(void *ctx, bool ok)
 
 static bool web_http(airprint_http_t *h, const char *method, const char *path)
 {
-    return webdav_http(h, method, path) || scan_service_http(h, method, path) || events_http(h, method, path) || webui_http(h, method, path);
+    return webdav_http(h, method, path) || scan_service_http(h, method, path) || events_http(h, method, path) ||
+           settings_http(h, method, path) || webui_http(h, method, path);
 }
 
 static bool dev_http(void *ctx, airprint_http_t *h, const char *method, const char *path)
@@ -564,7 +590,7 @@ static esp_err_t start_mdns(const char *hostname)
         return err;
     mdns_hostname_set(hostname);
     char instance[MDNS_LABEL_MAX + 1];
-    snprintf(instance, sizeof(instance), "%s", PRINTER_NAME);
+    snprintf(instance, sizeof(instance), "%s", device_name());
     fit_label(instance, 0);
     mdns_instance_name_set(instance);
     return announce(hostname);
@@ -573,18 +599,18 @@ static esp_err_t start_mdns(const char *hostname)
 // A printer's identity follows its model, not its USB slot: which slot a
 // printer gets depends on the order the hub reports them, and clients keep
 // a queue by name and UUID (iOS) or path. The model the firmware is built
-// for is PRINTER_NAME at /ipp/print (as with one printer); any other model is
-// "<model> @ <PRINTER_NAME>" at /ipp/<driver id>. A second attached printer
+// for is the device's name at /ipp/print (as with one printer); any other model is
+// "<model> @ <name>" at /ipp/<driver id>. A second attached printer
 // of the same model gets " 2" / "-2".
 static void model_identity(int slot, ident_t *id)
 {
     const printer_driver_t *drv = print_job_driver(slot);
     if (drv == print_job_default_driver()) {
         snprintf(id->resource, sizeof(id->resource), "/ipp/print");
-        snprintf(id->name, sizeof(id->name), "%s", PRINTER_NAME);
+        snprintf(id->name, sizeof(id->name), "%s", device_name());
     } else {
         snprintf(id->resource, sizeof(id->resource), "/ipp/%s", drv->id);
-        snprintf(id->name, sizeof(id->name), "%s @ %s", drv->make_model, PRINTER_NAME);
+        snprintf(id->name, sizeof(id->name), "%s @ %s", drv->make_model, device_name());
     }
     fit_label(id->name, 2);     // room for " 2": two printers never get the same name
     for (int j = 0; j < slot; j++) {
@@ -592,7 +618,7 @@ static void model_identity(int slot, ident_t *id)
             continue;
         bool same = print_job_driver(j) == drv;
         if (!same) {
-            ident_t o;      // another model: a long PRINTER_NAME can cut both names alike
+            ident_t o;      // another model: a long device name can cut both names alike
             model_identity(j, &o);
             if (strcmp(o.name, id->name) != 0)
                 continue;
@@ -640,7 +666,7 @@ static void make_identity(int slot, ident_t *id, const uint8_t mac[6])
         }
         if (!have) {
             snprintf(id->resource, sizeof(id->resource), "/ipp/print%d", slot + 1);
-            snprintf(id->name, sizeof(id->name), "%s @ %s", print_job_driver(slot)->make_model, PRINTER_NAME);
+            snprintf(id->name, sizeof(id->name), "%s @ %s", print_job_driver(slot)->make_model, device_name());
             fit_label(id->name, 4);
             size_t n = strlen(id->name);
             snprintf(id->name + n, sizeof(id->name) - n, " (%d)", slot + 1);
@@ -734,10 +760,150 @@ void airprint_esp_driver_changed(void)
         changed = true;
     if (changed) {
         mdns_service_remove_all();
-        announce(s_hostname);
+        announce(s_host_live);
     }
     xSemaphoreGive(s_identity_lock);
 }
+
+// --- the device's name (settings.h)
+
+static void load_name(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK)
+        return;     // never set (or no NVS, as in QEMU): PRINTER_NAME
+    char raw[SETTINGS_NAME_MAX + 1];
+    size_t n = sizeof(raw);
+    if (nvs_get_str(h, NVS_NAME_KEY, raw, &n) == ESP_OK && !settings_clean_name(raw, strlen(raw), s_name[0])) {
+        s_name_cur = 0;
+        s_name_live = s_name[0];
+        ESP_LOGI(TAG, "name \"%s\" (set from the web UI)", s_name[0]);
+    }
+    nvs_close(h);
+}
+
+const char *airprint_esp_hostname(const char *fallback)
+{
+    if (!s_settings_loaded) {
+        s_settings_loaded = true;
+        nvs_flash_init();       // wifi_start does it again and handles a partition to erase
+        load_name();
+        if (s_name_live != s_name[0] || !settings_hostname(s_name_live, s_host[0], sizeof(s_host[0])))
+            snprintf(s_host[0], sizeof(s_host[0]), "%s", fallback);
+        s_host_live = s_host[0];
+    }
+    return s_host_live;
+}
+
+static const char *get_host(void *ctx)
+{
+    return s_host_live;
+}
+
+// the WiFi station's address, for the plain-name answers (names.h)
+static bool get_ip(void *ctx, uint8_t ip[4])
+{
+    esp_netif_ip_info_t info;
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (!sta || esp_netif_get_ip_info(sta, &info) != ESP_OK || info.ip.addr == 0)
+        return false;
+    memcpy(ip, &info.ip.addr, 4);
+    return true;
+}
+
+static const char *get_name(void *ctx)
+{
+    return device_name();
+}
+
+// The name into NVS. Flash writes switch the cache off, so they must come
+// from a task whose stack is in internal RAM: the HTTP connections' stacks
+// are in PSRAM (a save from one asserts in
+// spi_flash_disable_interrupts_caches_and_other_cpu). A task of its own
+// does the write.
+typedef struct {
+    const char *name;
+    esp_err_t err;
+    SemaphoreHandle_t done;
+} name_save_t;
+
+static void name_save_task(void *arg)
+{
+    name_save_t *w = arg;
+    nvs_handle_t h;
+    w->err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (w->err == ESP_OK) {
+        w->err = nvs_set_str(h, NVS_NAME_KEY, w->name);
+        if (w->err == ESP_OK)
+            w->err = nvs_commit(h);
+        nvs_close(h);
+    }
+    xSemaphoreGive(w->done);
+    vTaskDelete(NULL);
+}
+
+static esp_err_t save_name(const char *name)
+{
+    name_save_t w = {.name = name, .err = ESP_FAIL, .done = xSemaphoreCreateBinary()};
+    if (!w.done)
+        return ESP_ERR_NO_MEM;
+    // xTaskCreate: the stack comes from internal RAM
+    if (xTaskCreate(name_save_task, "name_save", 4096, &w, 5, NULL) != pdPASS) {
+        vSemaphoreDelete(w.done);
+        return ESP_ERR_NO_MEM;
+    }
+    xSemaphoreTake(w.done, portMAX_DELAY);
+    vSemaphoreDelete(w.done);
+    return w.err;
+}
+
+// From the web UI (an HTTP connection's thread): kept in NVS, then every
+// queue is renamed and announced again. Clients that saved a printer find
+// it by its name: they have to add it again.
+static int set_name(void *ctx, const char *name)
+{
+    if (!s_identity_lock)
+        return -1;
+    if (!strcmp(name, device_name()))
+        return 0;
+    esp_err_t err = save_name(name);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "cannot save the name: %s", esp_err_to_name(err));
+        return -1;
+    }
+    xSemaphoreTake(s_identity_lock, portMAX_DELAY);
+    int next = s_name_cur ^ 1;
+    snprintf(s_name[next], sizeof(s_name[next]), "%s", name);
+    s_name_cur = next;
+    s_name_live = s_name[next];
+    // the host name follows (a name without a letter or digit keeps the one in use)
+    char host[64];
+    bool moved = settings_hostname(name, host, sizeof(host)) && strcmp(host, s_host_live);
+    if (moved) {
+        int hn = s_host_cur ^ 1;
+        snprintf(s_host[hn], sizeof(s_host[hn]), "%s", host);
+        s_host_cur = hn;
+        s_host_live = s_host[hn];
+    }
+    xSemaphoreGive(s_identity_lock);
+    ESP_LOGI(TAG, "name set to \"%s\"", name);
+    char instance[MDNS_LABEL_MAX + 1];
+    snprintf(instance, sizeof(instance), "%s", name);
+    fit_label(instance, 0);
+    mdns_instance_name_set(instance);
+    if (moved) {
+        ESP_LOGI(TAG, "host name is now %s.local", host);
+        mdns_hostname_set(host);
+        esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+        if (sta)
+            esp_netif_set_hostname(sta, host);      // DHCP: from the next lease
+        oled_set_hostname(s_host_live);
+    }
+    airprint_esp_driver_changed();      // the names changed: everything is announced again
+    return 0;
+}
+
+static const settings_hooks_t s_settings = {.get_name = get_name, .set_name = set_name, .get_host = get_host};
 
 static void slot_init(slot_t *s, int slot)
 {
@@ -769,7 +935,8 @@ esp_err_t airprint_esp_start(const char *hostname, void (*on_job_state)(bool pri
 {
     s_on_job_state = on_job_state;
     esp_read_mac(s_mac, ESP_MAC_WIFI_STA);
-    snprintf(s_hostname, sizeof(s_hostname), "%s", hostname);
+    hostname = airprint_esp_hostname(hostname);
+    settings_init(&s_settings);
     for (int i = 0; i < USB_PRINTER_SLOTS; i++)
         slot_init(&s_slots[i], i);
     ESP_LOGI(TAG, "printer driver: %s (%s)", s_slots[0].cfg.driver->id, s_slots[0].cfg.make_model);
@@ -810,6 +977,7 @@ esp_err_t airprint_esp_start(const char *hostname, void (*on_job_state)(bool pri
     // live state for the web UI (GET /events)
     events_add_source("printers", airprint_printers_json, NULL);
     events_add_source("scan", scan_service_status_json, NULL);
+    events_add_source("device", settings_json, NULL);
     if (airprint_start(cfg) != 0)
         return ESP_FAIL;
     s_nslots = 1;
@@ -819,6 +987,8 @@ esp_err_t airprint_esp_start(const char *hostname, void (*on_job_state)(bool pri
             break;
         s_nslots++;
     }
+    // http://<host>/ for Windows PCs where <host>.local does not resolve
+    names_start(get_host, get_ip, NULL, 0, 0);
     if (events_start() != 0)
         return ESP_FAIL;
     const esp_timer_create_args_t rargs = {.callback = mdns_retry_cb, .name = "mdns_retry"};

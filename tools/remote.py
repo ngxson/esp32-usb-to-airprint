@@ -396,7 +396,7 @@ def main():
     p.add_argument("level")
     a = ap.parse_args()
 
-    host = a.host or os.environ.get("REMOTE_HOST") or "%s.local" % (config_value("HOSTNAME") or "canon-mg2500")
+    host = a.host or os.environ.get("REMOTE_HOST") or "%s.local" % (config_value("HOSTNAME") or "espairprint")
     offline = a.cmd == "crash" and a.file and (a.table or a.elf)
     ip = None if offline else resolve(host)
     try:

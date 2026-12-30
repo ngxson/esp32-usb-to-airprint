@@ -32,9 +32,12 @@ static const char *TAG = "airprint_esp";
 #define IPP_PORT 631
 #define WEB_PORT 80             // the web UI for browsers (also on 631)
 #define CANCEL_FORCE_MS 8000    // graceful cancel didn't finish: abort the USB transfer
+#define CHANNEL_WAIT_MS 60000   // a job waits this long for another printer's job to end (three
+                                // printers behind a hub share the USB host channels: one prints)
 
 // one IPP printer per USB printer slot: printer 0 is /ipp/print (always
-// there, as before), printer 1 /ipp/print2 (shown while a printer is in slot 1)
+// there, as before), printers 1 and 2 /ipp/print2 and /ipp/print3 (each shown
+// while a printer is in its slot)
 typedef struct {
     char name[96];                  // mDNS instance and printer-name
     char resource[48];              // IPP path
@@ -140,6 +143,14 @@ static int job_open(void *ctx)
 {
     slot_t *s = ctx;
     esp_err_t err = usb_printer_job_begin(s->slot);
+    // no USB host channel while another printer prints (or scans): the job
+    // waits its turn; the client's upload waits with it
+    for (int waited = 0; err == ESP_ERR_NOT_FINISHED && waited < CHANNEL_WAIT_MS; waited += 500) {
+        if (waited == 0)
+            ESP_LOGI(TAG, "[%d] waiting for another printer's job to end", s->slot);
+        vTaskDelay(pdMS_TO_TICKS(500));
+        err = usb_printer_job_begin(s->slot);
+    }
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "[%d] printer not available: %s", s->slot, esp_err_to_name(err));
         return -1;
@@ -574,8 +585,8 @@ static esp_err_t start_mdns(const char *hostname)
 // printer gets depends on the order the hub reports them, and clients keep
 // a queue by name and UUID (iOS) or path. The model the firmware is built
 // for is PRINTER_NAME at /ipp/print (as with one printer); any other model is
-// "<model> @ <PRINTER_NAME>" at /ipp/<driver id>. A second attached printer
-// of the same model gets " 2" / "-2".
+// "<model> @ <PRINTER_NAME>" at /ipp/<driver id>. Another attached printer
+// of the same model gets " 2" / "-2", a third " 3" / "-3".
 static void model_identity(int slot, ident_t *id)
 {
     const printer_driver_t *drv = print_job_driver(slot);
@@ -587,6 +598,7 @@ static void model_identity(int slot, ident_t *id)
         snprintf(id->name, sizeof(id->name), "%s @ %s", drv->make_model, PRINTER_NAME);
     }
     fit_label(id->name, 2);     // room for " 2": two printers never get the same name
+    int same_model = 0, same_name = 0;
     for (int j = 0; j < slot; j++) {
         if (!slot_live(j))
             continue;
@@ -598,9 +610,17 @@ static void model_identity(int slot, ident_t *id)
                 continue;
         }
         if (same)
-            strncat(id->resource, "-2", sizeof(id->resource) - strlen(id->resource) - 1);
-        strncat(id->name, " 2", sizeof(id->name) - strlen(id->name) - 1);
-        break;
+            same_model++;
+        same_name++;
+    }
+    // the second of a kind is 2, the third 3
+    if (same_model) {
+        size_t n = strlen(id->resource);
+        snprintf(id->resource + n, sizeof(id->resource) - n, "-%d", same_model + 1);
+    }
+    if (same_name) {
+        size_t n = strlen(id->name);
+        snprintf(id->name + n, sizeof(id->name) - n, " %d", same_name + 1);
     }
 }
 
@@ -813,7 +833,7 @@ esp_err_t airprint_esp_start(const char *hostname, void (*on_job_state)(bool pri
     if (airprint_start(cfg) != 0)
         return ESP_FAIL;
     s_nslots = 1;
-    // the second USB printer (dev mode has one fake printer only)
+    // the other USB printers (dev mode has one fake printer only)
     for (int i = 1; i < USB_PRINTER_SLOTS && !dev; i++) {
         if (airprint_add_printer(&s_slots[i].cfg) < 0)
             break;

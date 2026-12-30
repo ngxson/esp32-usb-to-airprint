@@ -295,9 +295,21 @@ static const char *printer_word(const oled_printer_t *p)
     return "Ready";
 }
 
-// idle with two printers: one line each, the first problem as the headline
+// idle with two printers: one line each, the first problem as the headline;
+// with three: one line each and no headline (each line says its state)
 static void render_printers(uint8_t *fb, const oled_state_t *st)
 {
+    if (st->nprinters >= 3) {
+        for (int i = 0; i < 3; i++) {
+            const oled_printer_t *p = &st->printers[i];
+            const char *w = printer_word(p);
+            int y = Y_HEAD + 2 + i * 13;
+            int ww = oled_text_width(w, 1);
+            text_right(fb, OLED_WIDTH - 1, y, w);
+            text_fit(fb, 0, y, p->name, OLED_WIDTH - ww - CELL_W);
+        }
+        return;
+    }
     const char *head = NULL;
     for (int i = 0; i < st->nprinters && !head; i++)
         if (st->printers[i].supported)

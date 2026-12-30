@@ -48,6 +48,7 @@ components/printers/    portable C: the printer drivers
   canon_pixma.c         Canon MG2500 and 23 related series: canon_bjl + bjl_render, test
                         page, IVEC status
   tp_label.c            Grozziie TP732H 80 mm thermal label printer (its Windows driver's stream)
+  zpl_label.c           Rongta RP425 (label printer, 203 dpi, ZPL): gray -> 1-bit label, test label
   brother_hbp.c         Brother host-based laser stream (PJL + line deltas, brlaser's format)
   brother_laser.c       Brother HL-2140: gray -> clustered-dot halftone -> brother_hbp, test page
   hp_pcl3gui.c          HP PCL3GUI stream (mode 10 rows, hpcups' framing; BSD-3 port)
@@ -112,6 +113,8 @@ tools/
   hbp_decode.py         decodes a Brother stream, validates it, renders PNGs
   compare_hplip.py      the HP encoder byte-for-byte against hpcups (hplip_ref/build_ref.sh first)
   pcl3gui_decode.py     decodes an HP PCL3GUI stream, validates it, renders PNGs
+  zpl_decode.py         decodes a ZPL label stream, validates it, renders PNGs (--ref: dot for dot)
+  gen_label_urf.py      a 203 dpi URF document of two labels and the dots a driver should make of it
   gutenprint_ref/       builds Gutenprint 5.3.5 and renders its reference streams (MG2500 and
                         one model per canon_bjl stream variant; GP_DRIVER=<driver> for others)
   gen_local_config.py   PlatformIO pre-script: .env.example + .env -> src/local_config.h
@@ -293,6 +296,18 @@ A Grozziie 80 mm thermal label printer (die-cut A6 labels, 80 x 130 mm printed),
 - On the board: the printer stalls GET_DEVICE_ID and GET_PORT_STATUS (so no paper status; `usb_printer.c` stops asking after the first stall, which the USB host stack logs as an error each time). The driver flushes the USB buffers at the end of each page (`sync(ctx, NULL)`): otherwise a page's last partial 16 KB buffer would wait for the next page or the job's end, and the printer would garble the page. iOS renders at 203 dpi for `RS203` and the `om_label_80x130mm` medium.
 - Without a board, verified on paper the same way: CUPS (queue with `tools/cups/tp732h.ppd`, `print-scaling-default=fit`) -> `socket://<host>:9100` -> the printer's host (`tools/cups/` udev rule and socket units) -> USB. Gotcha: gstoraster writes PWG raster only when `FINAL_CONTENT_TYPE` contains "pwg"; for a PPD queue it writes CUPS raster v3 (`3SaR`, little-endian, uncompressed), so the filter reads that format itself. `cupsfilter -m printer/foo` did not reach the PPD's filter (it chose PostScript): test with a real queue sending to `nc`.
 - On a board (2026-11-06): prints from an iPhone and from `ipptool` verified on paper.
+
+## Printer protocol (Rongta RP425, ZPL labels)
+
+Written from Zebra's ZPL II as label printers of this kind speak it. On hardware (2026-12-30, an RP425 in ZPL mode behind a USB hub on a Super Mini): a label printed from the web UI, and one from Windows (its IPP class driver sent PWG raster at 203 dpi). Seen on the board: USB `0fe6:8800` "RONGTA" "RP425", interface 0 alt 0 class 07/01/02, bulk OUT 0x02, bulk IN 0x81, IEEE 1284 ID `MFG:;CMD:ZPL;MODEL:RP425(ZPL 203DPI);COMMENT:4Inch;CLS:PRINTER;ACTIVE COMMAND:ZPL;`. The printer also has a TSPL mode (vendor driver listings name "RP425(TSPL 203DPI)") with the same USB ids, so the driver (`rongta-rp425`, `zpl_label.c`) carries no USB id and is matched by the exact ZPL model string: a unit in TSPL mode, or one that reports no model, is not taken (shown as unsupported). A TSPL driver existed during development and was left out: it could not be tried on the printer.
+
+- 4 inch direct thermal, 203 dpi (8 dots/mm), head 832 dots (104 mm).
+- The whole label is kept (PSRAM, 1 bit per dot, up to 3248 rows = 16 in; a longer page is refused with document-format-error, not cut short) and sent at the page's end as `^XA^PW<w>^LL<h>^LH0,0`, then per 32-row band with ink `^FO0,<y>^GFA,<n>,<n>,<bytes per row>,<hex>^FS` (trimmed to its inked rows; white bands send nothing), then `^XZ`; a 1 bit is black, MSB first. Nothing is sent for a label cut short (cancel, client gone): no half label.
+- The size is the page's own (its pixels at 203 dpi; wider than the head: cropped on the right), so any label a client sends prints at its size. Papers offered: 4 x 6 in (default), 100 x 150 mm, 4 x 4, 4 x 3 and 4 x 2 in; margins 0 (labels print to the edge, and a client scaling a shipping label to fit margins would blur its bar code).
+- Only 203 dpi is offered (`URF ... RS203`): a 300 dpi page scaled down would not keep bar codes readable; a page at another resolution is refused (document-format-error).
+- Gray: `(77 R + 150 G + 29 B) / 256`, a contrast stretch (20 % and lighter white, 80 % and darker black), then an 8 x 8 ordered dither: text and bar edges stay solid, pictures are screened.
+- Still to check: printing from iOS (203 dpi is the only resolution offered). No status is read; density and speed are left at the printer's settings.
+- Tests: `bjl_host selftest` (two labels read back dot for dot, a gap in the lines, a page wider than the head, blank bands skipped and bands trimmed, a label cut short, the longest label and one row more, the gray stretch, the test label's frame, a failing link, matching by the ZPL model string only); `run_tests.sh` decodes the test label (`zpl_decode.py`); `AIRPRINT=1` prints a 203 dpi URF of two label sizes through the host server (`PRINTER_DRIVER=rongta-rp425`), compares the stream dot for dot with `gen_label_urf.py`'s reference, and fails unless a 300 dpi document is refused with document-format-error and nothing sent.
 
 ## Printer protocol (MF220 series)
 

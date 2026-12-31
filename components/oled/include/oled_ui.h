@@ -7,6 +7,9 @@
 //   PRINTING                   headline, double size
 //   Invoice.pdf                two lines of details
 //   Page 2  ███████░░░░  62%   (or ink levels when idle)
+//
+// When idle it can show the web page's address as a QR code instead (qr.h):
+// the code on the left, 2 pixels a module, dark on a lit square.
 #pragma once
 
 #include <stdbool.h>
@@ -49,10 +52,16 @@ typedef struct {
     int nprinters;
     oled_printer_t printers[OLED_MAX_PRINTERS];
     scan_info_t scan;           // state NULL = no scanner service
+    // The address of the web page (http://<ip>/) to show as a QR code in
+    // place of the idle screen, NULL or "" for the idle screen itself. A
+    // job, a scan, a result or a missing printer comes first.
+    const char *qr;
 } oled_state_t;
 
-// Draws the screen for this state into fb (OLED_FB_SIZE bytes).
-void oled_ui_render(const oled_state_t *st, uint8_t *fb);
+// Draws the screen for this state into fb (OLED_FB_SIZE bytes). True when
+// it is the QR code (st->qr given, nothing more important to show, and the
+// text fits a code of this size).
+bool oled_ui_render(const oled_state_t *st, uint8_t *fb);
 
 // Drawing primitives (also for tests). Text is 5 x 7 in 6 x 8 cells; scale 2
 // doubles it. Everything is clipped to the screen.

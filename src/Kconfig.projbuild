@@ -74,4 +74,15 @@ menu "Printer server"
             OLED pixels that stay lit for months burn in. Any change on the
             screen or a press of the button turns it back on.
 
+    config OLED_QR_S
+        int "Show the web page's address as a QR code every this many seconds when idle (0 = never)"
+        range 0 3600
+        default 8
+        help
+            While nothing prints or scans and no printer reports a problem, the
+            status screen and a QR code of http://<the device's IP address>/
+            take turns, this many seconds each: a phone's camera opens the web
+            page from it. The address is the IP, which works where the .local
+            name does not.
+
 endmenu

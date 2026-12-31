@@ -2,11 +2,13 @@
 // into out/oled-<name>.pbm (tools/oled_preview.py makes one PNG of them).
 //   oled_host selftest     drawing checks
 //   oled_host render DIR   the screens
+//   oled_host qr TEXT      the QR code of TEXT as rows of 0 / 1 (tools/qr_check.py)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "oled_ui.h"
+#include "qr.h"
 
 static int failures;
 #define CHECK(c)                                                       \
@@ -59,6 +61,72 @@ static void selftest(void)
     oled_clear(fb);
     oled_text(fb, 120, 60, "WWWW", 2);
     CHECK(count(fb, 0, 0, 120, OLED_HEIGHT) == 0 && count(fb, 120, 0, 8, 60) == 0);
+}
+
+static oled_state_t base(void);
+
+// the QR code screen: when it is shown and where the code sits
+static void qr_selftest(void)
+{
+    uint8_t fb[OLED_FB_SIZE], m[QR_MAX_SIZE * QR_MAX_SIZE];
+    char text[QR_MAX_TEXT + 2];
+    // sizes: 17 bytes fit version 1, 32 version 2, 53 version 3, 54 nothing
+    static const int sizes[][2] = {{1, 21}, {17, 21}, {18, 25}, {32, 25}, {33, 29}, {53, 29}, {54, 0}};
+    for (unsigned i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        memset(text, 'a', (size_t)sizes[i][0]);
+        text[sizes[i][0]] = 0;
+        CHECK(qr_encode(text, m) == sizes[i][1]);
+    }
+    // the finder patterns' corners and centres, the dark module, the timing row
+    int size = qr_encode("http://192.168.2.173/", m);
+    CHECK(size == 25 && m[0] && m[3 * size + 3] && !m[size + 1] && m[size - 1] && m[(size - 1) * size] &&
+          !m[7 * size + 7] && m[(size - 8) * size + 8] && m[6 * size + 8] && !m[6 * size + 9]);
+
+    oled_state_t s = base();
+    s.print.status.nreasons = 0;
+    s.qr = "http://192.168.2.173/";
+    CHECK(oled_ui_render(&s, fb));
+    // a lit square with the code 7 pixels in, 2 pixels a module; text beside it
+    CHECK(count(fb, 0, 0, 64, 7) == 64 * 7 && count(fb, 0, 57, 64, 7) == 64 * 7 && count(fb, 0, 0, 7, 64) == 7 * 64 &&
+          count(fb, 57, 0, 7, 64) == 7 * 64);
+    bool same = true;
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+            same = same && count(fb, 7 + 2 * x, 7 + 2 * y, 2, 2) == (m[y * size + x] ? 0 : 4);
+    CHECK(same);
+    CHECK(count(fb, 64, 0, 6, 64) == 0 && count(fb, 70, 0, 58, 64) > 100);
+    // anything to report comes first
+    oled_state_t t = s;
+    t.print.status.reasons[t.print.status.nreasons++] = "media-empty-error";
+    CHECK(!oled_ui_render(&t, fb));
+    t = s;
+    t.print.status.connected = false;
+    CHECK(!oled_ui_render(&t, fb));
+    t = s;
+    t.scan.state = "scanning";
+    CHECK(!oled_ui_render(&t, fb));
+    t = s;
+    t.print.job.id = 1;
+    t.print.job.state = "completed";
+    t.print.job.ended_ago = 5;
+    CHECK(!oled_ui_render(&t, fb));
+    t = s;
+    t.unknown_printer = "Some printer";
+    CHECK(!oled_ui_render(&t, fb));
+    // several printers: the code when none has a problem
+    t = s;
+    t.nprinters = 2;
+    t.printers[0].supported = t.printers[1].supported = true;
+    t.printers[0].status.connected = t.printers[1].status.connected = true;
+    CHECK(oled_ui_render(&t, fb));
+    t.printers[1].status.reasons[t.printers[1].status.nreasons++] = "media-empty-error";
+    CHECK(!oled_ui_render(&t, fb));
+    // no address, or one too long for the screen: the idle screen
+    t = s;
+    t.qr = NULL;
+    CHECK(!oled_ui_render(&t, fb));
+    t.qr = "http://a-very-long-host-name-that-does-not-fit-a-small-code.local/";
+    CHECK(!oled_ui_render(&t, fb));
 }
 
 typedef struct {
@@ -215,6 +283,17 @@ static void render(const char *dir)
     s.started = false;
     sc[n++] = (scenario_t){"no-wifi", s};
 
+    // idle: the web page's address as a QR code (versions 1, 2 and 3)
+    s = base();
+    s.print.status.nreasons = 0;
+    s.print.status.message[0] = 0;
+    s.qr = "http://10.0.0.5/";
+    sc[n++] = (scenario_t){"qr-v1", s};
+    s.qr = "http://192.168.2.173/";
+    sc[n++] = (scenario_t){"qr", s};
+    s.qr = "http://espairprint-office-2.local/";
+    sc[n++] = (scenario_t){"qr-v3", s};
+
     uint8_t fb[OLED_FB_SIZE];
     for (int i = 0; i < n; i++) {
         oled_ui_render(&sc[i].st, fb);
@@ -243,6 +322,7 @@ int main(int argc, char **argv)
 {
     if (argc >= 2 && !strcmp(argv[1], "selftest")) {
         selftest();
+        qr_selftest();
         printf("oled: %s\n", failures ? "FAILED" : "all tests passed");
         return failures != 0;
     }
@@ -250,6 +330,18 @@ int main(int argc, char **argv)
         render(argv[2]);
         return 0;
     }
-    fprintf(stderr, "usage: oled_host selftest | render DIR\n");
+    if (argc >= 3 && !strcmp(argv[1], "qr")) {
+        uint8_t m[QR_MAX_SIZE * QR_MAX_SIZE];
+        int size = qr_encode(argv[2], m);
+        if (!size)
+            return 1;
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++)
+                putchar('0' + m[y * size + x]);
+            putchar('\n');
+        }
+        return 0;
+    }
+    fprintf(stderr, "usage: oled_host selftest | render DIR | qr TEXT\n");
     return 2;
 }

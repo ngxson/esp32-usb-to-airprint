@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "qr.h"
+
 // 5 x 7 font, ASCII 0x20-0x7e, then 0x7f = ellipsis. One byte per column,
 // bit 0 at the top (the classic HD44780-style glyphs; g j p q y use the
 // eighth row for their descenders).
@@ -295,13 +297,20 @@ static const char *printer_word(const oled_printer_t *p)
     return "Ready";
 }
 
+// with several printers: the first problem a supported one reports, else NULL
+static const char *printers_problem(const oled_state_t *st)
+{
+    const char *p = NULL;
+    for (int i = 0; i < st->nprinters && st->nprinters >= 2 && !p; i++)
+        if (st->printers[i].supported)
+            p = problem(&st->printers[i].status);
+    return p;
+}
+
 // idle with two printers: one line each, the first problem as the headline
 static void render_printers(uint8_t *fb, const oled_state_t *st)
 {
-    const char *head = NULL;
-    for (int i = 0; i < st->nprinters && !head; i++)
-        if (st->printers[i].supported)
-            head = problem(&st->printers[i].status);
+    const char *head = printers_problem(st);
     headline(fb, head ? head : "READY");
     for (int i = 0; i < st->nprinters && i < 2; i++) {
         const oled_printer_t *p = &st->printers[i];
@@ -377,7 +386,37 @@ static void render_job(uint8_t *fb, const airprint_activity_t *pa)
     }
 }
 
-void oled_ui_render(const oled_state_t *st, uint8_t *fb)
+// The web page's address as a QR code: dark modules on a lit 64 x 64 square
+// (the quiet zone), 2 pixels a module; what it is for beside it. False when
+// the text does not fit.
+static bool render_qr(uint8_t *fb, const char *text)
+{
+    // the screen is drawn 4 times a second: the code is made once per text
+    static char made_for[QR_MAX_TEXT + 1];
+    static uint8_t m[QR_MAX_SIZE * QR_MAX_SIZE];
+    static int size;
+    if (strlen(text) > QR_MAX_TEXT)
+        return false;
+    if (!size || strcmp(text, made_for) != 0) {
+        size = qr_encode(text, m);
+        snprintf(made_for, sizeof(made_for), "%s", text);
+    }
+    if (!size)
+        return false;
+    oled_clear(fb);
+    oled_fill(fb, 0, 0, OLED_HEIGHT, OLED_HEIGHT, true);
+    int o = (OLED_HEIGHT - 2 * size) / 2;
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+            if (m[y * size + x])
+                oled_fill(fb, o + 2 * x, o + 2 * y, 2, 2, false);
+    static const char *const words[] = {"Scan with", "a phone", "to print", "or scan"};
+    for (int i = 0; i < 4; i++)
+        oled_text(fb, OLED_HEIGHT + 6, 10 + 12 * i, words[i], 1);
+    return true;
+}
+
+bool oled_ui_render(const oled_state_t *st, uint8_t *fb)
 {
     oled_clear(fb);
     const airprint_activity_t *pa = &st->print;
@@ -405,23 +444,29 @@ void oled_ui_render(const oled_state_t *st, uint8_t *fb)
         render_scan(fb, sc);
     } else if (job_recent) {
         render_job(fb, pa);
-    } else if (st->nprinters >= 2) {
-        render_printers(fb, st);
-    } else if (!pa->status.connected) {
+    } else if (!pa->status.connected && st->nprinters < 2) {
         headline(fb, "NO PRINTER");
         line(fb, Y_LINE1, "Turn on the printer,");
         line(fb, Y_LINE2, "check the USB cable");
-    } else if (st->unknown_printer && st->unknown_printer[0]) {
+    } else if (st->nprinters < 2 && st->unknown_printer && st->unknown_printer[0]) {
         // printed with the default driver, which this printer may not understand;
         // a problem it reports (no paper) still comes first
         const char *p = problem(&pa->status);
         headline(fb, p ? p : "UNKNOWN");
         line(fb, Y_LINE1, st->unknown_printer);
         line(fb, Y_LINE2, "Printer not supported");
+    } else if (st->nprinters < 2 && problem(&pa->status)) {
+        headline(fb, problem(&pa->status));
+        line(fb, Y_LINE1, pa->status.message[0] ? pa->status.message : "Press BOOT to scan");
+        ink_levels(fb, Y_LINE2, &pa->status);
+    } else if (st->qr && st->qr[0] && !printers_problem(st) && render_qr(fb, st->qr)) {
+        return true;        // idle, nothing to report: the whole screen is the code
+    } else if (st->nprinters >= 2) {
+        render_printers(fb, st);
     } else {
-        const char *p = problem(&pa->status);
-        headline(fb, p ? p : "READY");
+        headline(fb, "READY");
         line(fb, Y_LINE1, pa->status.message[0] ? pa->status.message : "Press BOOT to scan");
         ink_levels(fb, Y_LINE2, &pa->status);
     }
+    return false;
 }

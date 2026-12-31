@@ -134,6 +134,8 @@ This step is **optional**, you can connect a SSD1315 OLED screen with the pinout
 
 Connect it before powering on: the board only looks for it at startup.
 
+When nothing prints or scans, the screen alternates every 8 seconds between the status and a QR code: point a phone's camera at it to open the web page.
+
 ![](./docs/IMG_3568.jpeg)
 
 For buttons, wire each one between a pin and GND:

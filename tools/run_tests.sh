@@ -32,6 +32,7 @@ host/oled_host selftest
 echo "== status screen (all screens in $OUT/oled.png)"
 rm -f $OUT/oled-*.pbm
 host/oled_host render $OUT
+python3 tools/qr_check.py host/oled_host $OUT/oled-*-qr*.pbm    # (skips without the qrcode / OpenCV packages)
 python3 tools/oled_preview.py $OUT $OUT/oled.png
 
 echo "== scans from the emulated scanner (JPEGs in $OUT/)"

@@ -242,7 +242,7 @@ static void oled_task(void *arg)
             }
         }
         gather(&s_state);
-        oled_ui_render(&s_state, s_fb);
+        oled_ui_render(&s_state, s_fb);     // (without the QR code: what counts as a change)
         // the WiFi signal alone does not count as a change
         uint8_t saved[24];
         memcpy(saved, s_fb + OLED_WIDTH - sizeof(saved), sizeof(saved));
@@ -256,6 +256,18 @@ static void oled_task(void *arg)
             s_wake = false;
             changed_at = now;
         }
+
+#if CONFIG_OLED_QR_S > 0
+        // idle and on the network: the status and the web page's address as a
+        // QR code take turns, the status first after any change. The turns
+        // are not changes: the screen still goes to sleep.
+        if (s_state.ip[0] && (now - changed_at) / (CONFIG_OLED_QR_S * 1000000LL) % 2 == 1) {
+            static char url[40];
+            snprintf(url, sizeof(url), "http://%s/", s_state.ip);
+            s_state.qr = url;
+            oled_ui_render(&s_state, s_fb);
+        }
+#endif
 
         esp_err_t err = ESP_OK;
         bool want_on = sleep_us == 0 || now - changed_at < sleep_us;
